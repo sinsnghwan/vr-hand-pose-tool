@@ -19,6 +19,19 @@ Package ID: `com.senghwan.vr-hand-pose-tool`
 
 ## 설치
 
+### Git URL 설치 (권장)
+
+1. `Window > Package Manager`
+2. 좌측 상단 `+`
+3. `Install package from git URL...`
+4. 아래 URL 입력 후 `Install`
+
+`https://github.com/sinsnghwan/vr-hand-pose-tool.git`
+
+저장소에 새 버전이 올라온 뒤에는 Package Manager에서 이 패키지를 선택하고 `Update`를 누르면 최신 커밋으로 갱신할 수 있습니다.
+
+### TGZ 설치
+
 자세한 내용은 [Documentation~/Installation.md](Documentation~/Installation.md)를 참고하세요.
 
 요약:
@@ -56,7 +69,11 @@ Controller 설정(Animator, Grip Driver, IAM)과 Visual Offset은 툴의 **Edit 
 
 ## Left / Right
 
-왼손과 오른손은 각각 별도로 준비해야 합니다.
+- 1차 기본 손 애니메이션(Open/Grip)은 손뼈와 입력이 다르므로 Left/Right를 각각 준비합니다.
+- 2차 물체 전용 Grab Pose와 Ghost는 추적 중인 손을 자동 감지합니다.
+  - 양손이 보이면 한 번에 Left/Right를 모두 처리합니다.
+  - 한 손만 보이면 해당 손만 처리합니다.
+  - 내부 Record·Attach·Binding은 런타임 정확성을 위해 손별로 분리 저장됩니다.
 
 ## 현재 미지원
 

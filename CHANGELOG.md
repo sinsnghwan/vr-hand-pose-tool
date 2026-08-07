@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-08-07
+
+- 2차 물체 전용 Grab Pose에서 Left/Right 선택 반복을 제거
+- 추적 중인 양손은 한 번의 버튼으로 동일 프레임에 함께 캡처
+- 한 손만 추적 중이면 해당 손만 자동 캡처
+- 캡처된 Left/Right Record 기반 Ghost를 한 번에 생성·제거
+- Pending Apply를 단일 항목에서 다중 항목으로 확장하여 양손 Binding 동시 적용
+- 동일 Target·HandSide 재캡처 시 기존 Record Asset을 갱신하여 ` 1`, ` 2` 중복 파일 방지
+- 0.2.0의 단일 Pending Apply 데이터를 자동 이관하고 오래된 동일 손 Pending을 새 경로로 교체
+
 ## 0.2.0 - 2026-08-04
 
 - Embedded UPM 패키지 위치: `Packages/com.senghwan.vr-hand-pose-tool`

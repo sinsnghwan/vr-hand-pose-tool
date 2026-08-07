@@ -66,19 +66,38 @@ namespace VRHandPoseTool.Editor
 
             var sanitizedName = HandPoseAssetFactory.SanitizeFileName(fileNameBase.Trim());
             var basePath = $"{OutputFolder}/{sanitizedName}.asset";
-            var uniquePath = AssetDatabase.GenerateUniqueAssetPath(basePath);
+            var assetPath = basePath;
 
             try
             {
-                AssetDatabase.CreateAsset(record, uniquePath);
-                EditorUtility.SetDirty(record);
+                var existingRecord = AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(basePath);
+                var updatedExisting = existingRecord != null;
+
+                if (updatedExisting)
+                {
+                    // 동일 Target + HandSide 재캡처는 새 " 1", " 2" Asset을 만들지 않습니다.
+                    // 기존 Asset의 GUID를 유지한 채 내용만 갱신하여 Binding 참조도 안정적으로 보존합니다.
+                    EditorUtility.CopySerialized(record, existingRecord);
+                    EditorUtility.SetDirty(existingRecord);
+                    UnityEngine.Object.DestroyImmediate(record);
+                }
+                else
+                {
+                    // 같은 경로를 다른 Asset 타입이 점유한 예외 상황에서만 안전한 고유 경로를 사용합니다.
+                    if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(basePath)))
+                        assetPath = AssetDatabase.GenerateUniqueAssetPath(basePath);
+
+                    AssetDatabase.CreateAsset(record, assetPath);
+                    EditorUtility.SetDirty(record);
+                }
+
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
 
-                var savedAsset = AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(uniquePath);
+                var savedAsset = AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(assetPath);
                 if (savedAsset == null)
                 {
-                    saveResult.message = $"에셋 저장 후 재로드 실패: {uniquePath}";
+                    saveResult.message = $"에셋 저장 후 재로드 실패: {assetPath}";
                     return saveResult;
                 }
 
@@ -87,8 +106,10 @@ namespace VRHandPoseTool.Editor
 
                 saveResult.success = true;
                 saveResult.asset = savedAsset;
-                saveResult.assetPath = uniquePath;
-                saveResult.message = $"Grab Pose Record 저장 완료: {uniquePath}";
+                saveResult.assetPath = assetPath;
+                saveResult.message = updatedExisting
+                    ? $"Grab Pose Record 갱신 완료: {assetPath}"
+                    : $"Grab Pose Record 저장 완료: {assetPath}";
 
                 if (options.HasValue
                     && options.Value.registerPendingApply
@@ -97,7 +118,7 @@ namespace VRHandPoseTool.Editor
                     var pendingResult = HandGrabPosePendingApplyBridge.TryRegisterPending(
                         options.Value.pendingApplyTarget,
                         options.Value.pendingApplyHandSide,
-                        uniquePath);
+                        assetPath);
 
                     saveResult.pendingApplyRegistered = pendingResult.success;
                     saveResult.pendingApplyMessage = pendingResult.message;

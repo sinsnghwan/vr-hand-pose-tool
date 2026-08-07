@@ -143,7 +143,10 @@ namespace VRHandPoseTool.Editor
             if (HandGrabPosePendingApplyBridge.PendingMatchesTargetAndSide(targetObject, handSide))
             {
                 plan.clearPendingApply = true;
-                var pending = HandGrabPosePendingApplyBridge.GetPendingSummary();
+                HandGrabPosePendingApplyBridge.TryGetPendingSummary(
+                    targetObject,
+                    handSide,
+                    out var pending);
                 plan.items.Add(new ResetItem
                 {
                     kind = ResetItemKind.SessionPendingApply,

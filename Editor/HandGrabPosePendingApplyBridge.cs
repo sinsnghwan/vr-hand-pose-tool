@@ -18,7 +18,8 @@ namespace VRHandPoseTool.Editor
     [InitializeOnLoad]
     public static class HandGrabPosePendingApplyBridge
     {
-        const string PendingJsonSessionKey = "VRHandPoseTool.HandGrabPose.PendingApplyJson";
+        const string LegacyPendingJsonSessionKey = "VRHandPoseTool.HandGrabPose.PendingApplyJson";
+        const string PendingBatchJsonSessionKey = "VRHandPoseTool.HandGrabPose.PendingApplyBatchJsonV2";
         const string LastApplyMessageSessionKey = "VRHandPoseTool.HandGrabPose.LastApplyMessage";
         const string LastApplySucceededSessionKey = "VRHandPoseTool.HandGrabPose.LastApplySucceeded";
 
@@ -33,6 +34,12 @@ namespace VRHandPoseTool.Editor
             public string createdAtUtc;
             public string targetDisplayName;
             public bool autoApplyAttempted;
+        }
+
+        [Serializable]
+        sealed class PendingApplyBatchData
+        {
+            public List<PendingApplyData> entries = new();
         }
 
         public struct PendingSummary
@@ -56,7 +63,8 @@ namespace VRHandPoseTool.Editor
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
         }
 
-        public static bool HasPendingApply => TryLoadPending(out _);
+        public static bool HasPendingApply =>
+            TryLoadPendingList(out var pendingEntries) && pendingEntries.Count > 0;
 
         public static bool LastApplySucceeded =>
             SessionState.GetBool(LastApplySucceededSessionKey, false);
@@ -64,24 +72,62 @@ namespace VRHandPoseTool.Editor
         public static string LastApplyMessage =>
             SessionState.GetString(LastApplyMessageSessionKey, string.Empty);
 
-        public static bool HasRetryablePending =>
-            TryLoadPending(out var pending) && pending.autoApplyAttempted;
+        public static bool HasRetryablePending
+        {
+            get
+            {
+                if (!TryLoadPendingList(out var pendingEntries))
+                    return false;
+
+                foreach (var pending in pendingEntries)
+                {
+                    if (pending.autoApplyAttempted)
+                        return true;
+                }
+
+                return false;
+            }
+        }
 
         public static PendingSummary GetPendingSummary()
         {
-            if (!TryLoadPending(out var pending))
+            var summaries = GetPendingSummaries();
+            return summaries.Length > 0 ? summaries[0] : default;
+        }
+
+        public static PendingSummary[] GetPendingSummaries()
+        {
+            if (!TryLoadPendingList(out var pendingEntries))
+                return Array.Empty<PendingSummary>();
+
+            var summaries = new PendingSummary[pendingEntries.Count];
+            for (var i = 0; i < pendingEntries.Count; i++)
             {
-                return default;
+                summaries[i] = ToSummary(pendingEntries[i]);
             }
 
-            return new PendingSummary
+            return summaries;
+        }
+
+        public static bool TryGetPendingSummary(
+            GameObject targetObject,
+            HandSide handSide,
+            out PendingSummary summary)
+        {
+            summary = default;
+            if (targetObject == null || !TryLoadPendingList(out var pendingEntries))
+                return false;
+
+            foreach (var pending in pendingEntries)
             {
-                targetDisplayName = pending.targetDisplayName,
-                handSide = (HandSide)pending.handSide,
-                scenePath = pending.scenePath,
-                recordAssetPath = pending.recordAssetPath,
-                autoApplyAttempted = pending.autoApplyAttempted,
-            };
+                if (!PendingMatchesTargetAndSide(pending, targetObject, handSide))
+                    continue;
+
+                summary = ToSummary(pending);
+                return true;
+            }
+
+            return false;
         }
 
         public static RegisterResult TryRegisterPending(
@@ -98,13 +144,6 @@ namespace VRHandPoseTool.Editor
             if (!EditorApplication.isPlaying)
             {
                 return Failed("Play Mode에서만 Pending Apply를 등록할 수 있습니다.");
-            }
-
-            if (HasPendingApply)
-            {
-                return Failed(
-                    "이미 적용 대기 중인 Grab Pose Record가 있습니다. " +
-                    "기존 Pending을 적용하거나 삭제한 뒤 다시 캡처하세요.");
             }
 
             var grab = targetObject.GetComponent<XRGrabInteractable>();
@@ -125,7 +164,9 @@ namespace VRHandPoseTool.Editor
                     "Scene을 저장한 뒤 다시 캡처하세요.");
             }
 
-            if (!TryGetGlobalObjectIdString(grab, out var globalObjectId, out var globalIdError))
+            // Component 교체(XRGrabInteractable → HandSideAwareGrabInteractable) 후에도 유지되도록
+            // Grab 컴포넌트가 아니라 Target GameObject의 GlobalObjectId를 저장합니다.
+            if (!TryGetGlobalObjectIdString(targetObject, out var globalObjectId, out var globalIdError))
                 return Failed(globalIdError);
 
             var pending = new PendingApplyData
@@ -140,14 +181,40 @@ namespace VRHandPoseTool.Editor
                 autoApplyAttempted = false,
             };
 
-            SavePending(pending);
+            if (!TryLoadPendingList(out var pendingEntries))
+                pendingEntries = new List<PendingApplyData>();
+
+            // 같은 Target + 같은 손을 다시 캡처하면 오래된 Pending을 새 Record 경로로 교체합니다.
+            // 반대 손 또는 다른 Target의 Pending은 그대로 보존하므로 양손을 한 번에 등록할 수 있습니다.
+            for (var i = pendingEntries.Count - 1; i >= 0; i--)
+            {
+                var existing = pendingEntries[i];
+                if (existing.handSide == (int)handSide
+                    && (string.Equals(
+                            existing.targetGlobalObjectId,
+                            globalObjectId,
+                            StringComparison.Ordinal)
+                        || PendingMatchesTargetAndSide(existing, targetObject, handSide)
+                        || (string.Equals(existing.scenePath, scenePath, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(
+                                existing.targetDisplayName,
+                                targetObject.name,
+                                StringComparison.Ordinal))))
+                {
+                    pendingEntries.RemoveAt(i);
+                }
+            }
+
+            pendingEntries.Add(pending);
+            SavePendingList(pendingEntries);
             ClearLastApplyMessage();
 
             return new RegisterResult
             {
                 success = true,
                 message =
-                    $"적용 대기 등록: {pending.targetDisplayName} / {HandSideUtility.GetLabel(handSide)}\n" +
+                    $"적용 대기 등록: {pending.targetDisplayName} / {HandSideUtility.GetLabel(handSide)} " +
+                    $"(전체 {pendingEntries.Count}건)\n" +
                     "Play Mode를 종료하면 Attach와 Binding이 Scene에 적용됩니다.",
             };
         }
@@ -159,31 +226,43 @@ namespace VRHandPoseTool.Editor
 
         public static void ClearPending()
         {
-            SessionState.EraseString(PendingJsonSessionKey);
+            SessionState.EraseString(PendingBatchJsonSessionKey);
+            SessionState.EraseString(LegacyPendingJsonSessionKey);
         }
 
         public static bool PendingMatchesTargetAndSide(GameObject targetObject, HandSide handSide)
         {
-            if (targetObject == null || !TryLoadPending(out var pending))
+            if (targetObject == null || !TryLoadPendingList(out var pendingEntries))
                 return false;
 
-            if ((HandSide)pending.handSide != handSide)
-                return false;
+            foreach (var pending in pendingEntries)
+            {
+                if (PendingMatchesTargetAndSide(pending, targetObject, handSide))
+                    return true;
+            }
 
-            if (!GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
-                return false;
-
-            var resolved = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
-            var pendingTarget = ResolveGameObject(resolved);
-            return pendingTarget == targetObject;
+            return false;
         }
 
         public static bool ClearPendingIfMatches(GameObject targetObject, HandSide handSide)
         {
-            if (!PendingMatchesTargetAndSide(targetObject, handSide))
+            if (targetObject == null || !TryLoadPendingList(out var pendingEntries))
                 return false;
 
-            ClearPending();
+            var removed = false;
+            for (var i = pendingEntries.Count - 1; i >= 0; i--)
+            {
+                if (!PendingMatchesTargetAndSide(pendingEntries[i], targetObject, handSide))
+                    continue;
+
+                pendingEntries.RemoveAt(i);
+                removed = true;
+            }
+
+            if (!removed)
+                return false;
+
+            SavePendingList(pendingEntries);
             ClearLastApplyMessage();
             return true;
         }
@@ -193,7 +272,20 @@ namespace VRHandPoseTool.Editor
             if (state != PlayModeStateChange.EnteredEditMode)
                 return;
 
-            if (!TryLoadPending(out var pending) || pending.autoApplyAttempted)
+            if (!TryLoadPendingList(out var pendingEntries))
+                return;
+
+            var hasUnattempted = false;
+            foreach (var pending in pendingEntries)
+            {
+                if (pending.autoApplyAttempted)
+                    continue;
+
+                hasUnattempted = true;
+                break;
+            }
+
+            if (!hasUnattempted)
                 return;
 
             TryApplyPending(forceRetry: false, out _);
@@ -207,33 +299,71 @@ namespace VRHandPoseTool.Editor
             {
                 message = "Prefab Stage에서는 Grab Pose 자동 적용을 수행할 수 없습니다. Scene View에서 Target Scene을 열어 주세요.";
                 SetLastApplyMessage(message, succeeded: false);
-                MarkAutoApplyAttempted();
+                MarkAllAutoApplyAttempted();
                 return false;
             }
 
-            if (!TryLoadPending(out var pending))
+            if (!TryLoadPendingList(out var pendingEntries))
             {
                 message = "적용 대기 중인 Grab Pose Record가 없습니다.";
                 SetLastApplyMessage(message, succeeded: false);
                 return false;
             }
 
-            if (pending.autoApplyAttempted && !forceRetry)
+            var remaining = new List<PendingApplyData>();
+            var resultSummary = new StringBuilder();
+            var appliedCount = 0;
+            var failedCount = 0;
+            var skippedCount = 0;
+
+            foreach (var pending in pendingEntries)
             {
-                message = LastApplyMessage;
+                if (pending.autoApplyAttempted && !forceRetry)
+                {
+                    remaining.Add(pending);
+                    skippedCount++;
+                    continue;
+                }
+
+                var side = (HandSide)pending.handSide;
+                if (TryApplyPendingInternal(pending, out var entryMessage))
+                {
+                    appliedCount++;
+                    resultSummary.AppendLine(
+                        $"[{HandSideUtility.GetLabel(side)}] {pending.targetDisplayName}");
+                    resultSummary.AppendLine(entryMessage);
+                }
+                else
+                {
+                    failedCount++;
+                    pending.autoApplyAttempted = true;
+                    remaining.Add(pending);
+                    resultSummary.AppendLine(
+                        $"[{HandSideUtility.GetLabel(side)}] {pending.targetDisplayName} 적용 실패");
+                    resultSummary.AppendLine(entryMessage);
+                }
+
+                resultSummary.AppendLine();
+            }
+
+            SavePendingList(remaining);
+
+            if (appliedCount == 0 && failedCount == 0)
+            {
+                message = skippedCount > 0
+                    ? LastApplyMessage
+                    : "적용할 Grab Pose Record가 없습니다.";
                 return false;
             }
 
-            if (!TryApplyPendingInternal(pending, out message))
-            {
-                SetLastApplyMessage(message, succeeded: false);
-                MarkAutoApplyAttempted();
-                return false;
-            }
+            resultSummary.AppendLine(
+                $"결과: 성공 {appliedCount}건 / 실패 {failedCount}건" +
+                (skippedCount > 0 ? $" / 이전 실패 대기 {skippedCount}건" : string.Empty));
+            message = resultSummary.ToString().TrimEnd();
 
-            ClearPending();
-            SetLastApplyMessage(message, succeeded: true);
-            return true;
+            var succeeded = appliedCount > 0 && failedCount == 0;
+            SetLastApplyMessage(message, succeeded);
+            return succeeded;
         }
 
         static bool TryApplyPendingInternal(PendingApplyData pending, out string message)
@@ -524,41 +654,122 @@ namespace VRHandPoseTool.Editor
             return null;
         }
 
-        static bool TryLoadPending(out PendingApplyData pending)
+        static bool TryLoadPendingList(out List<PendingApplyData> pendingEntries)
         {
-            pending = null;
-            var json = SessionState.GetString(PendingJsonSessionKey, string.Empty);
-            if (string.IsNullOrWhiteSpace(json))
+            pendingEntries = new List<PendingApplyData>();
+
+            var batchJson = SessionState.GetString(PendingBatchJsonSessionKey, string.Empty);
+            if (!string.IsNullOrWhiteSpace(batchJson))
+            {
+                try
+                {
+                    var batch = JsonUtility.FromJson<PendingApplyBatchData>(batchJson);
+                    if (batch?.entries != null)
+                    {
+                        foreach (var pending in batch.entries)
+                        {
+                            if (IsValidPending(pending))
+                                pendingEntries.Add(pending);
+                        }
+                    }
+                }
+                catch
+                {
+                    pendingEntries.Clear();
+                }
+            }
+
+            if (pendingEntries.Count > 0)
+                return true;
+
+            // 0.2.0의 단일 Pending SessionState가 남아 있으면 V2 목록으로 자동 이관합니다.
+            var legacyJson = SessionState.GetString(LegacyPendingJsonSessionKey, string.Empty);
+            if (string.IsNullOrWhiteSpace(legacyJson))
                 return false;
 
             try
             {
-                pending = JsonUtility.FromJson<PendingApplyData>(json);
-                return pending != null
-                    && !string.IsNullOrWhiteSpace(pending.applyToken)
-                    && !string.IsNullOrWhiteSpace(pending.scenePath)
-                    && !string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
-                    && !string.IsNullOrWhiteSpace(pending.recordAssetPath);
+                var legacyPending = JsonUtility.FromJson<PendingApplyData>(legacyJson);
+                if (!IsValidPending(legacyPending))
+                    return false;
+
+                pendingEntries.Add(legacyPending);
+                SavePendingList(pendingEntries);
+                return true;
             }
             catch
             {
-                pending = null;
+                pendingEntries.Clear();
                 return false;
             }
         }
 
-        static void SavePending(PendingApplyData pending)
+        static bool IsValidPending(PendingApplyData pending)
         {
-            SessionState.SetString(PendingJsonSessionKey, JsonUtility.ToJson(pending));
+            return pending != null
+                && !string.IsNullOrWhiteSpace(pending.applyToken)
+                && !string.IsNullOrWhiteSpace(pending.scenePath)
+                && !string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
+                && !string.IsNullOrWhiteSpace(pending.recordAssetPath)
+                && (pending.handSide == (int)HandSide.Left
+                    || pending.handSide == (int)HandSide.Right);
         }
 
-        static void MarkAutoApplyAttempted()
+        static void SavePendingList(List<PendingApplyData> pendingEntries)
         {
-            if (!TryLoadPending(out var pending))
+            SessionState.EraseString(LegacyPendingJsonSessionKey);
+
+            if (pendingEntries == null || pendingEntries.Count == 0)
+            {
+                SessionState.EraseString(PendingBatchJsonSessionKey);
+                return;
+            }
+
+            var batch = new PendingApplyBatchData { entries = pendingEntries };
+            SessionState.SetString(PendingBatchJsonSessionKey, JsonUtility.ToJson(batch));
+        }
+
+        static void MarkAllAutoApplyAttempted()
+        {
+            if (!TryLoadPendingList(out var pendingEntries))
                 return;
 
-            pending.autoApplyAttempted = true;
-            SavePending(pending);
+            foreach (var pending in pendingEntries)
+                pending.autoApplyAttempted = true;
+
+            SavePendingList(pendingEntries);
+        }
+
+        static PendingSummary ToSummary(PendingApplyData pending)
+        {
+            return new PendingSummary
+            {
+                targetDisplayName = pending.targetDisplayName,
+                handSide = (HandSide)pending.handSide,
+                scenePath = pending.scenePath,
+                recordAssetPath = pending.recordAssetPath,
+                autoApplyAttempted = pending.autoApplyAttempted,
+            };
+        }
+
+        static bool PendingMatchesTargetAndSide(
+            PendingApplyData pending,
+            GameObject targetObject,
+            HandSide handSide)
+        {
+            if (!IsValidPending(pending)
+                || targetObject == null
+                || (HandSide)pending.handSide != handSide)
+            {
+                return false;
+            }
+
+            if (!GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
+                return false;
+
+            var resolved = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
+            var pendingTarget = ResolveGameObject(resolved);
+            return pendingTarget == targetObject;
         }
 
         static void SetLastApplyMessage(string message, bool succeeded)

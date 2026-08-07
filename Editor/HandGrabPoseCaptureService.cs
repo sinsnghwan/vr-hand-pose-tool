@@ -460,7 +460,8 @@ namespace VRHandPoseTool.Editor
             summary.AppendLine(saveResult.message);
             summary.AppendLine(
                 $"연결된 본 {result.boneCount}개 (Tracking Hand, {HandSideUtility.GetBonePrefix(handSide)}*)");
-            summary.AppendLine("captureSource=TrackingHand · capturedWhileGrabbed=false");
+            summary.AppendLine(
+                "captureSource=TrackingHand · 손 모양 직접 캡처 (XRI Grab 상태 불필요)");
 
             if (result.warnings.Count > 0)
             {
