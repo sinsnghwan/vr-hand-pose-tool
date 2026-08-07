@@ -1,0 +1,22 @@
+{
+    "name": "Senghwan.VRHandPoseTool.Editor",
+    "rootNamespace": "VRHandPoseTool.Editor",
+    "references": [
+        "Senghwan.VRHandPoseTool.Runtime",
+        "Unity.InputSystem",
+        "Unity.XR.CoreUtils",
+        "Unity.XR.Hands",
+        "Unity.XR.Interaction.Toolkit"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
