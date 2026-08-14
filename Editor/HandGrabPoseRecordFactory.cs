@@ -71,7 +71,46 @@ namespace VRHandPoseTool.Editor
             try
             {
                 var existingRecord = AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(basePath);
-                var updatedExisting = existingRecord != null;
+                var updatedExisting = false;
+
+                if (existingRecord != null)
+                {
+                    var canSafelyUpdate = !options.HasValue
+                        || options.Value.pendingApplyTarget == null;
+                    if (!canSafelyUpdate
+                        && HandGrabPoseRecordMatcher.TryBuildTargetIdentity(
+                            options.Value.pendingApplyTarget,
+                            out var targetIdentity,
+                            out _))
+                    {
+                        var match = HandGrabPoseRecordMatcher.Match(
+                            existingRecord,
+                            options.Value.pendingApplyHandSide,
+                            targetIdentity);
+                        canSafelyUpdate = match == HandGrabPoseRecordMatcher.MatchKind.ExactGlobalObjectId
+                            || match == HandGrabPoseRecordMatcher.MatchKind.ExactHierarchyLocator;
+                    }
+
+                    updatedExisting = canSafelyUpdate;
+                    if (!updatedExisting)
+                    {
+                        var priorExact = options.HasValue
+                            && options.Value.pendingApplyTarget != null
+                                ? HandGrabPoseRecordMatcher.FindForTarget(
+                                    options.Value.pendingApplyTarget,
+                                    options.Value.pendingApplyHandSide).record
+                                : null;
+                        if (priorExact != null)
+                        {
+                            existingRecord = priorExact;
+                            assetPath = AssetDatabase.GetAssetPath(priorExact);
+                            updatedExisting = !string.IsNullOrEmpty(assetPath);
+                        }
+
+                        if (!updatedExisting)
+                            assetPath = AssetDatabase.GenerateUniqueAssetPath(basePath);
+                    }
+                }
 
                 if (updatedExisting)
                 {
@@ -84,7 +123,8 @@ namespace VRHandPoseTool.Editor
                 else
                 {
                     // 같은 경로를 다른 Asset 타입이 점유한 예외 상황에서만 안전한 고유 경로를 사용합니다.
-                    if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(basePath)))
+                    if (string.Equals(assetPath, basePath, StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(basePath)))
                         assetPath = AssetDatabase.GenerateUniqueAssetPath(basePath);
 
                     AssetDatabase.CreateAsset(record, assetPath);

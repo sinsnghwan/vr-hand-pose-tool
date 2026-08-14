@@ -37,6 +37,18 @@ namespace VRHandPoseTool
         [SerializeField]
         string m_TargetObjectName;
 
+        [SerializeField]
+        string m_TargetScenePath;
+
+        [SerializeField]
+        string m_TargetGlobalObjectId;
+
+        [SerializeField]
+        int[] m_TargetSiblingIndexPath = Array.Empty<int>();
+
+        [SerializeField]
+        string[] m_TargetTransformNamePath = Array.Empty<string>();
+
         [Header("Target-Relative Spatial (local to grab target root)")]
         [SerializeField]
         Vector3 m_HandRootLocalPosition;
@@ -76,6 +88,16 @@ namespace VRHandPoseTool
         public string CapturedAtUtc => m_CapturedAtUtc;
         public string SourceHandRootName => m_SourceHandRootName;
         public string TargetObjectName => m_TargetObjectName;
+        public string TargetScenePath => m_TargetScenePath;
+        public string TargetGlobalObjectId => m_TargetGlobalObjectId;
+        public IReadOnlyList<int> TargetSiblingIndexPath => m_TargetSiblingIndexPath;
+        public IReadOnlyList<string> TargetTransformNamePath => m_TargetTransformNamePath;
+        public bool HasTargetIdentity =>
+            !string.IsNullOrWhiteSpace(m_TargetScenePath)
+            && m_TargetSiblingIndexPath != null
+            && m_TargetSiblingIndexPath.Length > 0
+            && m_TargetTransformNamePath != null
+            && m_TargetTransformNamePath.Length == m_TargetSiblingIndexPath.Length;
 
         public Vector3 HandRootLocalPosition => m_HandRootLocalPosition;
         public Quaternion HandRootLocalRotation => m_HandRootLocalRotation;
@@ -119,6 +141,10 @@ namespace VRHandPoseTool
             public string capturedAtUtc;
             public string sourceHandRootName;
             public string targetObjectName;
+            public string targetScenePath;
+            public string targetGlobalObjectId;
+            public IReadOnlyList<int> targetSiblingIndexPath;
+            public IReadOnlyList<string> targetTransformNamePath;
             public bool capturedWhileGrabbed;
             public Vector3 handRootLocalPosition;
             public Quaternion handRootLocalRotation;
@@ -148,6 +174,10 @@ namespace VRHandPoseTool
                 : data.capturedAtUtc;
             m_SourceHandRootName = data.sourceHandRootName ?? string.Empty;
             m_TargetObjectName = data.targetObjectName ?? string.Empty;
+            m_TargetScenePath = data.targetScenePath ?? string.Empty;
+            m_TargetGlobalObjectId = data.targetGlobalObjectId ?? string.Empty;
+            m_TargetSiblingIndexPath = CloneList(data.targetSiblingIndexPath);
+            m_TargetTransformNamePath = CloneList(data.targetTransformNamePath);
             m_CapturedWhileGrabbed = data.capturedWhileGrabbed;
 
             m_HandRootLocalPosition = SanitizeVector3(data.handRootLocalPosition);
@@ -213,6 +243,28 @@ namespace VRHandPoseTool
                 });
             }
 
+            return clone;
+        }
+
+        static int[] CloneList(IReadOnlyList<int> source)
+        {
+            if (source == null || source.Count == 0)
+                return Array.Empty<int>();
+
+            var clone = new int[source.Count];
+            for (var i = 0; i < source.Count; i++)
+                clone[i] = source[i];
+            return clone;
+        }
+
+        static string[] CloneList(IReadOnlyList<string> source)
+        {
+            if (source == null || source.Count == 0)
+                return Array.Empty<string>();
+
+            var clone = new string[source.Count];
+            for (var i = 0; i < source.Count; i++)
+                clone[i] = source[i] ?? string.Empty;
             return clone;
         }
 

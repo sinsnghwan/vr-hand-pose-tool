@@ -29,6 +29,7 @@ namespace VRHandPoseTool.Editor
             public string applyToken;
             public string scenePath;
             public string targetGlobalObjectId;
+            public string targetLocatorJson;
             public string recordAssetPath;
             public int handSide;
             public string createdAtUtc;
@@ -166,14 +167,21 @@ namespace VRHandPoseTool.Editor
 
             // Component 교체(XRGrabInteractable → HandSideAwareGrabInteractable) 후에도 유지되도록
             // Grab 컴포넌트가 아니라 Target GameObject의 GlobalObjectId를 저장합니다.
-            if (!TryGetGlobalObjectIdString(targetObject, out var globalObjectId, out var globalIdError))
-                return Failed(globalIdError);
+            TryGetGlobalObjectIdString(targetObject, out var globalObjectId, out var globalIdError);
+            var targetLocatorJson = BuildTargetLocatorJson(targetObject, handSide, globalObjectId);
+            if (string.IsNullOrWhiteSpace(globalObjectId)
+                && string.IsNullOrWhiteSpace(targetLocatorJson))
+            {
+                return Failed(
+                    "Target의 안정적인 Scene Locator를 만들지 못했습니다. " + globalIdError);
+            }
 
             var pending = new PendingApplyData
             {
                 applyToken = Guid.NewGuid().ToString("N"),
                 scenePath = scenePath,
                 targetGlobalObjectId = globalObjectId,
+                targetLocatorJson = targetLocatorJson,
                 recordAssetPath = recordAssetPath,
                 handSide = (int)handSide,
                 createdAtUtc = DateTime.UtcNow.ToString("o"),
@@ -190,10 +198,12 @@ namespace VRHandPoseTool.Editor
             {
                 var existing = pendingEntries[i];
                 if (existing.handSide == (int)handSide
-                    && (string.Equals(
+                    && ((!string.IsNullOrWhiteSpace(existing.targetGlobalObjectId)
+                         && !string.IsNullOrWhiteSpace(globalObjectId)
+                         && string.Equals(
                             existing.targetGlobalObjectId,
                             globalObjectId,
-                            StringComparison.Ordinal)
+                            StringComparison.Ordinal))
                         || PendingMatchesTargetAndSide(existing, targetObject, handSide)
                         || (string.Equals(existing.scenePath, scenePath, StringComparison.OrdinalIgnoreCase)
                             && string.Equals(
@@ -270,6 +280,16 @@ namespace VRHandPoseTool.Editor
         static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
             if (state != PlayModeStateChange.EnteredEditMode)
+                return;
+
+            // Scene 오브젝트가 완전히 복원된 다음 프레임에 적용합니다.
+            EditorApplication.delayCall -= TryApplyPendingAfterEditModeReady;
+            EditorApplication.delayCall += TryApplyPendingAfterEditModeReady;
+        }
+
+        static void TryApplyPendingAfterEditModeReady()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
                 return;
 
             if (!TryLoadPendingList(out var pendingEntries))
@@ -398,17 +418,10 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            if (!GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
-            {
-                message = "자동 적용 실패: Target GlobalObjectId를 파싱할 수 없습니다.";
-                return false;
-            }
-
-            var resolvedObject = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
-            var targetGameObject = ResolveGameObject(resolvedObject);
+            var targetGameObject = ResolvePendingTarget(pending, handSide: (HandSide)pending.handSide, out var resolveMessage);
             if (targetGameObject == null)
             {
-                message = "자동 적용 실패: Target GlobalObjectId로 Scene Object를 복원하지 못했습니다.";
+                message = "자동 적용 실패: 원본 Target Scene Object를 복원하지 못했습니다.\n" + resolveMessage;
                 return false;
             }
 
@@ -437,6 +450,37 @@ namespace VRHandPoseTool.Editor
             {
                 message =
                     $"자동 적용 실패: Record handSide={record.HandSide}가 Pending handSide={handSide}와 일치하지 않습니다.";
+                return false;
+            }
+
+            if (record.HasTargetIdentity)
+            {
+                if (!HandGrabPoseRecordMatcher.TryBuildTargetIdentity(
+                        targetGameObject,
+                        out var targetIdentity,
+                        out var targetIdentityError))
+                {
+                    message = "자동 적용 실패: " + targetIdentityError;
+                    return false;
+                }
+
+                var targetMatch = HandGrabPoseRecordMatcher.Match(
+                    record,
+                    handSide,
+                    targetIdentity);
+                if (targetMatch != HandGrabPoseRecordMatcher.MatchKind.ExactGlobalObjectId
+                    && targetMatch != HandGrabPoseRecordMatcher.MatchKind.ExactHierarchyLocator)
+                {
+                    message =
+                        "자동 적용 실패: Record의 Target identity/locator가 복원된 Target과 일치하지 않습니다.";
+                    return false;
+                }
+            }
+            else
+            {
+                message =
+                    "자동 적용 실패: 레거시 Record에 Target identity/locator가 없습니다. " +
+                    "이름으로 자동 연결하지 않으며, 3단계 ObjectField에서 직접 선택해 적용해야 합니다.";
                 return false;
             }
 
@@ -488,22 +532,22 @@ namespace VRHandPoseTool.Editor
             HandSide handSide,
             HandGrabPoseRecord record,
             out string attachObjectName,
-            out string errorMessage)
+            out string errorMessage,
+            bool useRecordStoredAttach = false)
         {
             attachObjectName = HandGrabPoseBinding.GetAttachObjectName(handSide);
             errorMessage = null;
 
             var targetRoot = grabInteractable.transform;
-
-            if (!TryResolveAttachTransform(targetRoot, handSide, out var attachTransform, out errorMessage))
-                return false;
-
             var bindings = targetRoot.GetComponents<HandGrabPoseBinding>();
             if (bindings.Length > 1)
             {
                 errorMessage = "HandGrabPoseBinding 컴포넌트가 2개 이상 있어 적용할 수 없습니다.";
                 return false;
             }
+
+            if (!TryResolveAttachTransform(targetRoot, handSide, out var attachTransform, out errorMessage))
+                return false;
 
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("Apply Hand Grab Pose");
@@ -512,19 +556,34 @@ namespace VRHandPoseTool.Editor
             try
             {
                 Undo.RecordObject(attachTransform, "Apply Grab Attach Pose");
-                var (attachPos, attachRot, wristCorrected, corrNote) =
-                    ComputeAttachWithWristOffset(handSide, grabInteractable);
-                if (wristCorrected)
+                var wristCorrected = false;
+                if (useRecordStoredAttach)
                 {
-                    attachTransform.localPosition = attachPos;
-                    attachTransform.localRotation = attachRot;
+                    attachTransform.localPosition = record.AttachLocalPosition;
+                    attachTransform.localRotation = NormalizeOrIdentity(record.AttachLocalRotation);
                     attachTransform.localScale = Vector3.one;
-                    attachObjectName += $"\n  {corrNote}";
+                    attachObjectName += "\n  ✓ Record의 Target-relative Attach Position/Rotation 적용";
                 }
                 else
                 {
-                    attachTransform.localScale = Vector3.one;
-                    attachObjectName += $"\n  임시 Attach — Ghost Wrist 보정 필요 ({corrNote})";
+                    var (attachPos, attachRot, corrected, corrNote) =
+                        ComputeAttachWithWristOffset(handSide, grabInteractable);
+                    wristCorrected = corrected;
+                    if (wristCorrected)
+                    {
+                        attachTransform.localPosition = attachPos;
+                        attachTransform.localRotation = attachRot;
+                        attachTransform.localScale = Vector3.one;
+                        attachObjectName += $"\n  {corrNote}";
+                    }
+                    else
+                    {
+                        attachTransform.localPosition = record.AttachLocalPosition;
+                        attachTransform.localRotation = NormalizeOrIdentity(record.AttachLocalRotation);
+                        attachTransform.localScale = Vector3.one;
+                        attachObjectName +=
+                            $"\n  ✓ Record의 Target-relative Attach 적용 ({corrNote}; Wrist 보정은 ④ 단계에서 재계산 가능)";
+                    }
                 }
 
                 HandGrabPoseBinding binding;
@@ -556,12 +615,203 @@ namespace VRHandPoseTool.Editor
             catch (Exception ex)
             {
                 Undo.RevertAllDownToGroup(undoGroup);
-                errorMessage = ex.Message;
+                errorMessage = $"Binding/Attach 적용 중 예외가 발생했습니다: {ex.Message}";
+                Debug.LogException(ex, grabInteractable);
                 return false;
             }
 
             Undo.CollapseUndoOperations(undoGroup);
             return true;
+        }
+
+        /// <summary>
+        /// Edit Mode에서 이미 저장된 Record를 Target의 손별 Binding에 복구 적용합니다.
+        /// 자동 복구는 Target Locator의 정확한 일치를 요구하고, 사용자가 직접 선택한 경우에만 이를 생략할 수 있습니다.
+        /// </summary>
+        public static bool TryApplyRecordToTargetNow(
+            GameObject targetObject,
+            HandSide handSide,
+            HandGrabPoseRecord record,
+            bool requireExactTargetMatch,
+            out string message)
+        {
+            return TryApplyRecordToTargetNow(
+                targetObject,
+                handSide,
+                record,
+                requireExactTargetMatch,
+                preferredGrabInteractable: null,
+                out message);
+        }
+
+        public static bool TryApplyRecordToTargetNow(
+            GameObject targetObject,
+            HandSide handSide,
+            HandGrabPoseRecord record,
+            bool requireExactTargetMatch,
+            XRGrabInteractable preferredGrabInteractable,
+            out string message)
+        {
+            try
+            {
+                message = null;
+                if (EditorApplication.isPlayingOrWillChangePlaymode)
+                    return FailDirectApply("Record/Binding 복구는 Edit Mode에서 수행하세요.", targetObject, record, out message);
+
+                if (targetObject == null)
+                    return FailDirectApply("Target이 지정되지 않았습니다.", targetObject, record, out message);
+                if (record == null)
+                    return FailDirectApply("Record가 지정되지 않았습니다.", targetObject, record, out message);
+
+                if (!record.MatchesHandSide(handSide))
+                    return FailDirectApply(
+                        $"{HandSideUtility.GetLabel(handSide)} 슬롯에는 {HandSideUtility.GetLabel(record.HandSide)} Record를 적용할 수 없습니다.",
+                        targetObject,
+                        record,
+                        out message);
+                if (!record.HasBoneData)
+                    return FailDirectApply("Record bone 데이터가 비어 있어 안전하게 적용할 수 없습니다.", targetObject, record, out message);
+                if (!record.AreSpatialRotationsValid)
+                    return FailDirectApply("Record의 공간 회전 Quaternion이 유효하지 않아 적용할 수 없습니다.", targetObject, record, out message);
+
+                var grabSetup = HandGrabTargetResolver.TryEnsureGrabConfiguration(
+                    targetObject,
+                    preferredGrabInteractable);
+                if (!grabSetup.success || grabSetup.grabInteractable == null || grabSetup.canonicalTarget == null)
+                {
+                    return FailDirectApply(
+                        "Canonical Grab Target 해석/구성 실패: " + grabSetup.message,
+                        targetObject,
+                        record,
+                        out message);
+                }
+
+                var canonicalTarget = grabSetup.canonicalTarget;
+                var grab = grabSetup.grabInteractable;
+
+                if (requireExactTargetMatch)
+                {
+                    if (!HandGrabPoseRecordMatcher.TryBuildTargetIdentity(
+                            canonicalTarget,
+                            out var identity,
+                            out var identityError))
+                        return FailDirectApply(identityError, targetObject, record, out message);
+
+                    var match = HandGrabPoseRecordMatcher.Match(record, handSide, identity);
+                    if (match != HandGrabPoseRecordMatcher.MatchKind.ExactGlobalObjectId
+                        && match != HandGrabPoseRecordMatcher.MatchKind.ExactHierarchyLocator)
+                    {
+                        return FailDirectApply(
+                            "Record의 Target identity/locator가 현재 Target과 정확히 일치하지 않아 자동 연결하지 않았습니다.",
+                            canonicalTarget,
+                            record,
+                            out message);
+                    }
+                }
+
+                if (!TryApplyToTarget(
+                        grab,
+                        handSide,
+                        record,
+                        out var attachName,
+                        out var applyError,
+                        useRecordStoredAttach: !requireExactTargetMatch))
+                    return FailDirectApply(applyError, canonicalTarget, record, out message);
+
+                var player = canonicalTarget.GetComponent<HandGrabPosePlayer>();
+                if (player == null)
+                    player = Undo.AddComponent<HandGrabPosePlayer>(canonicalTarget);
+
+                var migrationMessage = string.Empty;
+                var migration = HandSideAwareGrabInteractableMigrationService.EvaluateReadiness(canonicalTarget);
+                if (migration.canMigrate)
+                {
+                    var migrationResult = HandSideAwareGrabInteractableMigrationService.TryMigrate(canonicalTarget);
+                    migrationMessage = migrationResult.success
+                        ? "HandSideAwareGrabInteractable 런타임 구성 적용 완료"
+                        : $"HandSideAwareGrabInteractable 자동 구성 경고: {migrationResult.message}";
+                }
+                else if (migration.existingHandSideAware != null)
+                {
+                    migrationMessage = "HandSideAwareGrabInteractable 런타임 구성 확인 완료";
+                }
+                else if (migration.blockers != null && migration.blockers.Count > 0)
+                {
+                    migrationMessage =
+                        "HandSideAwareGrabInteractable 자동 구성 경고: " +
+                        string.Join(" / ", migration.blockers);
+                }
+
+                var identityMessage = string.Empty;
+                if (!requireExactTargetMatch)
+                {
+                    if (!HandGrabPoseRecordMatcher.TryUpdateTargetIdentity(
+                            record,
+                            canonicalTarget,
+                            out _,
+                            out var updateMessage))
+                        identityMessage = "Record Target identity 갱신 경고: " + updateMessage;
+                    else
+                        identityMessage = updateMessage;
+                }
+
+                var binding = canonicalTarget.GetComponent<HandGrabPoseBinding>();
+                EditorUtility.SetDirty(targetObject);
+                EditorUtility.SetDirty(canonicalTarget);
+                if (binding != null)
+                    EditorUtility.SetDirty(binding);
+                EditorUtility.SetDirty(record);
+                if (player != null)
+                    EditorUtility.SetDirty(player);
+                if (canonicalTarget.scene.IsValid() && canonicalTarget.scene.isLoaded)
+                    EditorSceneManager.MarkSceneDirty(canonicalTarget.scene);
+
+                var sideLabel = HandSideUtility.GetLabel(handSide);
+                var result = new StringBuilder();
+                result.AppendLine($"{sideLabel} Record를 {canonicalTarget.name} Binding에 적용했습니다.");
+                result.AppendLine($"사용자 선택 대상: {HandGrabTargetResolver.GetHierarchyPath(targetObject.transform)}");
+                result.AppendLine($"Canonical Grab Target: {HandGrabTargetResolver.GetHierarchyPath(canonicalTarget.transform)}");
+                if (grabSetup.changed)
+                    result.AppendLine(grabSetup.message);
+                result.AppendLine(attachName);
+                result.AppendLine("HandGrabPosePlayer 확인 완료");
+                if (!string.IsNullOrWhiteSpace(migrationMessage))
+                    result.AppendLine(migrationMessage);
+                if (!string.IsNullOrWhiteSpace(identityMessage))
+                    result.AppendLine(identityMessage);
+                message = result.ToString().TrimEnd();
+                SetLastApplyMessage(message, succeeded: true);
+                Debug.Log($"[HandGrabPoseBinding] {message}", canonicalTarget);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = $"Record를 Binding에 적용하는 중 예외가 발생했습니다: {ex.Message}";
+                SetLastApplyMessage(message, succeeded: false);
+                Debug.LogException(ex, targetObject != null ? targetObject : record);
+                return false;
+            }
+        }
+
+        static bool FailDirectApply(
+            string reason,
+            GameObject targetObject,
+            HandGrabPoseRecord record,
+            out string message)
+        {
+            message = string.IsNullOrWhiteSpace(reason) ? "알 수 없는 적용 오류가 발생했습니다." : reason;
+            SetLastApplyMessage(message, succeeded: false);
+            Debug.LogError(
+                $"[HandGrabPoseBinding] {message}",
+                targetObject != null ? (UnityEngine.Object)targetObject : record);
+            return false;
+        }
+
+        static Quaternion NormalizeOrIdentity(Quaternion rotation)
+        {
+            var magnitude = rotation.x * rotation.x + rotation.y * rotation.y
+                + rotation.z * rotation.z + rotation.w * rotation.w;
+            return magnitude > 0.000001f ? Quaternion.Normalize(rotation) : Quaternion.identity;
         }
 
         static bool TryResolveAttachTransform(
@@ -625,9 +875,10 @@ namespace VRHandPoseTool.Editor
             {
                 var globalObjectId = GlobalObjectId.GetGlobalObjectIdSlow(target);
                 globalObjectIdString = globalObjectId.ToString();
-                if (string.IsNullOrWhiteSpace(globalObjectIdString))
+                if (!HandGrabPoseRecordMatcher.IsUsableGlobalObjectId(globalObjectIdString))
                 {
-                    errorMessage = "Target GlobalObjectId가 비어 있습니다.";
+                    errorMessage = "Target GlobalObjectId가 Runtime/invalid 값입니다.";
+                    globalObjectIdString = string.Empty;
                     return false;
                 }
 
@@ -709,7 +960,8 @@ namespace VRHandPoseTool.Editor
             return pending != null
                 && !string.IsNullOrWhiteSpace(pending.applyToken)
                 && !string.IsNullOrWhiteSpace(pending.scenePath)
-                && !string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
+                && (!string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
+                    || !string.IsNullOrWhiteSpace(pending.targetLocatorJson))
                 && !string.IsNullOrWhiteSpace(pending.recordAssetPath)
                 && (pending.handSide == (int)HandSide.Left
                     || pending.handSide == (int)HandSide.Right);
@@ -764,12 +1016,39 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            if (!GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
+            if (!string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
+                && GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
+            {
+                var resolved = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
+                if (ResolveGameObject(resolved) == targetObject)
+                    return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(pending.targetLocatorJson))
                 return false;
 
-            var resolved = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
-            var pendingTarget = ResolveGameObject(resolved);
-            return pendingTarget == targetObject;
+            try
+            {
+                var locator = HandSceneObjectLocator.FromJson(pending.targetLocatorJson);
+                if (locator == null
+                    || !string.Equals(
+                        locator.scenePath,
+                        targetObject.scene.path,
+                        StringComparison.OrdinalIgnoreCase)
+                    || !HandSceneObjectLocator.TryBuildHierarchyPaths(
+                        targetObject.transform,
+                        out var siblingPath,
+                        out var namePath,
+                        out _))
+                    return false;
+
+                return PathsEqual(locator.siblingIndexPath, siblingPath)
+                    && PathsEqual(locator.transformNamePath, namePath);
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         static void SetLastApplyMessage(string message, bool succeeded)
@@ -786,6 +1065,107 @@ namespace VRHandPoseTool.Editor
 
         static RegisterResult Failed(string message) =>
             new() { success = false, message = message };
+
+        static string BuildTargetLocatorJson(
+            GameObject targetObject,
+            HandSide handSide,
+            string runtimeGlobalObjectId)
+        {
+            if (targetObject == null)
+                return string.Empty;
+
+            if (HandSceneObjectLocator.TryGetStored(
+                    handSide,
+                    SceneObjectLocatorRole.GrabTarget,
+                    out var stored)
+                && HandSceneObjectLocator.TryBuildHierarchyPaths(
+                    targetObject.transform,
+                    out var currentSiblingPath,
+                    out var currentNamePath,
+                    out _)
+                && PathsEqual(stored.siblingIndexPath, currentSiblingPath)
+                && PathsEqual(stored.transformNamePath, currentNamePath))
+            {
+                return HandSceneObjectLocator.ToJson(stored);
+            }
+
+            if (!HandSceneObjectLocator.TryBuildHierarchyPaths(
+                    targetObject.transform,
+                    out var siblingPath,
+                    out var namePath,
+                    out _))
+                return string.Empty;
+
+            var scene = targetObject.scene;
+            return HandSceneObjectLocator.ToJson(new HandSceneObjectLocator.SceneObjectLocatorData
+            {
+                scenePath = scene.path,
+                sceneGuid = AssetDatabase.AssetPathToGUID(scene.path),
+                editModeGlobalObjectId = runtimeGlobalObjectId ?? string.Empty,
+                siblingIndexPath = siblingPath,
+                transformNamePath = namePath,
+                handSide = (int)handSide,
+                targetRole = (int)SceneObjectLocatorRole.GrabTarget,
+                skeletonValid = targetObject.GetComponent<XRGrabInteractable>() != null,
+                capturedAtUtc = DateTime.UtcNow.ToString("o"),
+                isValid = true,
+            });
+        }
+
+        static GameObject ResolvePendingTarget(
+            PendingApplyData pending,
+            HandSide handSide,
+            out string message)
+        {
+            message = null;
+            if (!string.IsNullOrWhiteSpace(pending.targetLocatorJson))
+            {
+                try
+                {
+                    var locator = HandSceneObjectLocator.FromJson(pending.targetLocatorJson);
+                    var located = HandSceneObjectLocator.Resolve(
+                        locator,
+                        handSide,
+                        SceneObjectLocatorRole.GrabTarget,
+                        allowPlaybackFinderFallback: false);
+                    if (located.success && located.transform != null)
+                    {
+                        message = "Target Locator로 원본 Scene Object를 복원했습니다.";
+                        return located.transform.gameObject;
+                    }
+
+                    message = located.message;
+                }
+                catch (Exception ex)
+                {
+                    message = "Target Locator 파싱 실패: " + ex.Message;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
+                && GlobalObjectId.TryParse(pending.targetGlobalObjectId, out var globalObjectId))
+            {
+                var resolvedObject = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
+                var target = ResolveGameObject(resolvedObject);
+                if (target != null)
+                {
+                    message = "Target GlobalObjectId fallback으로 복원했습니다.";
+                    return target;
+                }
+            }
+
+            return null;
+        }
+
+        static bool PathsEqual<T>(IReadOnlyList<T> left, IReadOnlyList<T> right)
+        {
+            if (left == null || right == null || left.Count != right.Count)
+                return false;
+            for (var i = 0; i < left.Count; i++)
+                if (!EqualityComparer<T>.Default.Equals(left[i], right[i]))
+                    return false;
+            return true;
+        }
 
         // ── Wrist Offset 보정 ────────────────────────────────────────────────
 

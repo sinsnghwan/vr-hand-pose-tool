@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.XR.Hands;
 using VRHandPoseTool;
 
 namespace VRHandPoseTool.Editor
@@ -43,6 +45,13 @@ namespace VRHandPoseTool.Editor
                 candidates = new List<Candidate>(),
             };
 
+            if (EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                result.message = "Playback Hand 자동 탐색은 Edit Mode에서만 수행합니다.";
+                return result;
+            }
+
+            var activeScene = SceneManager.GetActiveScene();
             var allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
             foreach (var transform in allTransforms)
             {
@@ -50,6 +59,9 @@ namespace VRHandPoseTool.Editor
                     continue;
 
                 if (!transform.gameObject.scene.IsValid())
+                    continue;
+
+                if (!activeScene.IsValid() || transform.gameObject.scene != activeScene)
                     continue;
 
                 if (IsGhostHandTransform(transform))
@@ -102,6 +114,15 @@ namespace VRHandPoseTool.Editor
         {
             if (transform == null)
                 return false;
+
+            if (HasRuntimeCloneAncestor(transform))
+                return true;
+
+            // Tracking Prefab은 Playback 모델과 같은 26본·Mesh를 가질 수 있으므로
+            // Tracking 전용 컴포넌트로 명시적으로 제외합니다.
+            if (transform.GetComponent<XRHandSkeletonDriver>() != null
+                || transform.GetComponentInChildren<XRHandTrackingEvents>(true) != null)
+                return true;
 
             if (transform.GetComponent<HandGhostPreviewMarker>() != null)
                 return true;
@@ -160,7 +181,21 @@ namespace VRHandPoseTool.Editor
                 score = CalculateScore(matchesNameHint, underControllerHierarchy),
             };
 
-            return candidate.isActive;
+            return true;
+        }
+
+        static bool HasRuntimeCloneAncestor(Transform transform)
+        {
+            var current = transform;
+            while (current != null)
+            {
+                if (current.name.EndsWith("(Clone)", StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                current = current.parent;
+            }
+
+            return false;
         }
 
         static bool TryFindWristBone(Transform handRoot, string wristBoneName, out Transform wristBone)

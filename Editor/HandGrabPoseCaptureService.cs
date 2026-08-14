@@ -167,6 +167,7 @@ namespace VRHandPoseTool.Editor
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var poseName = $"{targetObject.name}_{sideLabel}_HandPose";
 
+            var targetIdentity = CaptureTargetIdentity(targetObject);
             var record = ScriptableObject.CreateInstance<HandGrabPoseRecord>();
             record.Initialize(new HandGrabPoseRecord.CaptureData
             {
@@ -176,6 +177,10 @@ namespace VRHandPoseTool.Editor
                 capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 sourceHandRootName = handRoot.name,
                 targetObjectName = targetObject.name,
+                targetScenePath = targetIdentity.scenePath,
+                targetGlobalObjectId = targetIdentity.globalObjectId,
+                targetSiblingIndexPath = targetIdentity.siblingIndexPath,
+                targetTransformNamePath = targetIdentity.transformNamePath,
                 capturedWhileGrabbed = false,
                 handRootLocalPosition = handRelative.relativePosition,
                 handRootLocalRotation = handRelative.relativeRotation,
@@ -397,6 +402,7 @@ namespace VRHandPoseTool.Editor
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var poseName = $"{targetObject.name}_{sideLabel}_HandTrackingPose";
 
+            var targetIdentity = CaptureTargetIdentity(targetObject);
             var record = ScriptableObject.CreateInstance<HandGrabPoseRecord>();
             record.Initialize(new HandGrabPoseRecord.CaptureData
             {
@@ -406,6 +412,10 @@ namespace VRHandPoseTool.Editor
                 capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 sourceHandRootName = handRoot.name,
                 targetObjectName = targetObject.name,
+                targetScenePath = targetIdentity.scenePath,
+                targetGlobalObjectId = targetIdentity.globalObjectId,
+                targetSiblingIndexPath = targetIdentity.siblingIndexPath,
+                targetTransformNamePath = targetIdentity.transformNamePath,
                 capturedWhileGrabbed = false,
                 handRootLocalPosition = handRelative.relativePosition,
                 handRootLocalRotation = handRelative.relativeRotation,
@@ -626,6 +636,7 @@ namespace VRHandPoseTool.Editor
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var poseName = $"{targetObject.name}_{sideLabel}_GrabPose";
 
+            var targetIdentity = CaptureTargetIdentity(targetObject);
             var record = ScriptableObject.CreateInstance<HandGrabPoseRecord>();
             record.Initialize(new HandGrabPoseRecord.CaptureData
             {
@@ -635,6 +646,10 @@ namespace VRHandPoseTool.Editor
                 capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 sourceHandRootName = handRoot.name,
                 targetObjectName = targetObject.name,
+                targetScenePath = targetIdentity.scenePath,
+                targetGlobalObjectId = targetIdentity.globalObjectId,
+                targetSiblingIndexPath = targetIdentity.siblingIndexPath,
+                targetTransformNamePath = targetIdentity.transformNamePath,
                 capturedWhileGrabbed = true,
                 handRootLocalPosition = handRelative.relativePosition,
                 handRootLocalRotation = handRelative.relativeRotation,
@@ -707,6 +722,51 @@ namespace VRHandPoseTool.Editor
 
             result.message = summary.ToString().TrimEnd();
             return result;
+        }
+
+        struct TargetIdentityData
+        {
+            public string scenePath;
+            public string globalObjectId;
+            public int[] siblingIndexPath;
+            public string[] transformNamePath;
+        }
+
+        static TargetIdentityData CaptureTargetIdentity(GameObject targetObject)
+        {
+            var identity = new TargetIdentityData
+            {
+                siblingIndexPath = Array.Empty<int>(),
+                transformNamePath = Array.Empty<string>(),
+            };
+            if (targetObject == null)
+                return identity;
+
+            var scene = targetObject.scene;
+            identity.scenePath = scene.IsValid() ? scene.path ?? string.Empty : string.Empty;
+
+            try
+            {
+                identity.globalObjectId = GlobalObjectId.GetGlobalObjectIdSlow(targetObject).ToString();
+                if (!HandGrabPoseRecordMatcher.IsUsableGlobalObjectId(identity.globalObjectId))
+                    identity.globalObjectId = string.Empty;
+            }
+            catch
+            {
+                identity.globalObjectId = string.Empty;
+            }
+
+            if (HandSceneObjectLocator.TryBuildHierarchyPaths(
+                    targetObject.transform,
+                    out var siblingPath,
+                    out var namePath,
+                    out _))
+            {
+                identity.siblingIndexPath = siblingPath;
+                identity.transformNamePath = namePath;
+            }
+
+            return identity;
         }
 
         static bool TryCapturePlaybackBones(

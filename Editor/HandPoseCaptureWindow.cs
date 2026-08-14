@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.ShortcutManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
@@ -74,6 +75,24 @@ namespace VRHandPoseTool.Editor
         Transform m_Mode2RightTrackingHandRoot;
 
         [SerializeField]
+        Transform m_Mode2LeftPlaybackHandRoot;
+
+        [SerializeField]
+        Transform m_Mode2RightPlaybackHandRoot;
+
+        [SerializeField]
+        HandGrabPoseRecord m_Mode2LeftRecord;
+
+        [SerializeField]
+        HandGrabPoseRecord m_Mode2RightRecord;
+
+        [SerializeField]
+        bool m_Mode2LeftRecordManuallySelected;
+
+        [SerializeField]
+        bool m_Mode2RightRecordManuallySelected;
+
+        [SerializeField]
         Transform m_TargetTransform;
 
         [SerializeField]
@@ -123,6 +142,9 @@ namespace VRHandPoseTool.Editor
 
         [SerializeField]
         GameObject m_GhostTargetGrabObject;
+
+        [SerializeField]
+        XRGrabInteractable m_Mode2CanonicalGrabCandidate;
 
         [SerializeField]
         HandPoseSnapshot m_GhostGrabSnapshot;
@@ -207,6 +229,11 @@ namespace VRHandPoseTool.Editor
         bool m_FoldMode2ControllerCapture;
         bool m_FoldMode2PerHandGhost;
         bool m_FoldMode2PerHandBinding;
+        bool m_FoldMode2PlaybackSources;
+        bool m_FoldMode2RecordRecovery;
+        bool m_Mode2AutoPlaybackPrepared;
+        HandMode2PlaybackHandResolver.Result m_Mode2LeftPlaybackResolve;
+        HandMode2PlaybackHandResolver.Result m_Mode2RightPlaybackResolve;
         bool m_Mode2AutoTrackingSearched;
         double m_Mode2NextAutoTrackingSearchTime;
         string m_Mode2LeftTrackingMessage;
@@ -251,8 +278,15 @@ namespace VRHandPoseTool.Editor
         const string PkAnimCtrl  = PK + "AnimCtrlGuid";
         const string PkGripAct   = PK + "GripActGuid";
         const string PkPlayback  = PK + "PlaybackGoid";
+        const string PkM2LeftPlayback = PK + "M2LeftPlaybackGoid";
+        const string PkM2RightPlayback = PK + "M2RightPlaybackGoid";
+        const string PkM2LeftRecord = PK + "M2LeftRecordGuid";
+        const string PkM2RightRecord = PK + "M2RightRecordGuid";
         const string PkTarget    = PK + "TargetGoid";
         const string PkInteract  = PK + "InteractGoid";
+
+        const string CaptureTrackedPoseShortcutId =
+            "VR Hand Pose Tool/Capture Current Tracked Pose";
 
         [MenuItem(MenuPath)]
         public static void ShowWindow()
@@ -260,6 +294,29 @@ namespace VRHandPoseTool.Editor
             var window = GetWindow<HandPoseCaptureWindow>("Hand Pose Capture");
             window.minSize = new Vector2(500f, 480f);
             window.Show();
+        }
+
+        [MenuItem(CaptureTrackedPoseShortcutId)]
+        [Shortcut(CaptureTrackedPoseShortcutId, KeyCode.F8)]
+        static void CaptureCurrentTrackedPoseShortcut()
+        {
+            if (EditorGUIUtility.editingTextField)
+                return;
+
+            var windows = Resources.FindObjectsOfTypeAll<HandPoseCaptureWindow>();
+            if (windows == null || windows.Length == 0)
+            {
+                Debug.LogWarning(
+                    "[HandTrackingBatchCapture] F8 저장을 사용하려면 Hand Pose Capture 창을 먼저 여세요.");
+                return;
+            }
+
+            var window = windows.FirstOrDefault(candidate => candidate != null && candidate.hasFocus)
+                ?? windows.FirstOrDefault(candidate => candidate != null);
+            if (window == null)
+                return;
+
+            window.CaptureMode2TrackedHandsFromShortcut();
         }
 
         /// <summary>
@@ -298,6 +355,11 @@ namespace VRHandPoseTool.Editor
             TryAssignDefaultGrabSnapshotSource();
             TryAssignDefaultGhostGrabSnapshot();
             CapturePlaybackHandLocatorIfPossible();
+            if (m_WorkMode == WorkMode.Mode2_GrabPose && m_GhostTargetGrabObject != null)
+            {
+                EditorApplication.delayCall -= PrepareMode2PlaybackHandsDeferred;
+                EditorApplication.delayCall += PrepareMode2PlaybackHandsDeferred;
+            }
         }
 
         void OnDisable()
@@ -305,6 +367,8 @@ namespace VRHandPoseTool.Editor
             EditorApplication.update -= OnEditorUpdate;
             Selection.selectionChanged -= OnSelectionChanged;
             EditorApplication.playModeStateChanged -= OnWindowPlayModeStateChanged;
+            EditorApplication.delayCall -= RestoreMode2AfterPlayMode;
+            EditorApplication.delayCall -= PrepareMode2PlaybackHandsDeferred;
             HandAlignmentPreviewService.EndPreview();
             SaveWindowState();
         }
@@ -312,7 +376,12 @@ namespace VRHandPoseTool.Editor
         void OnWindowPlayModeStateChanged(PlayModeStateChange state)
         {
             if (state == PlayModeStateChange.ExitingEditMode)
+            {
                 CapturePlaybackHandLocatorIfPossible();
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    CaptureMode2TargetLocatorsIfPossible();
+                SaveWindowState();
+            }
 
             if (state == PlayModeStateChange.EnteredPlayMode)
             {
@@ -329,6 +398,11 @@ namespace VRHandPoseTool.Editor
                 m_Mode2AutoTrackingSearched = false;
                 m_Mode2LeftTrackingHandRoot = null;
                 m_Mode2RightTrackingHandRoot = null;
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                {
+                    EditorApplication.delayCall -= RestoreMode2AfterPlayMode;
+                    EditorApplication.delayCall += RestoreMode2AfterPlayMode;
+                }
             }
         }
 
@@ -340,17 +414,22 @@ namespace VRHandPoseTool.Editor
         {
             if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
                 return;
-            if (m_PlaybackHandRoot == null)
-                return;
+            if (m_PlaybackHandRoot != null)
+            {
+                HandSceneObjectLocator.CaptureAndStore(
+                    m_PlaybackHandRoot,
+                    m_HandSide,
+                    SceneObjectLocatorRole.PlaybackHandRoot,
+                    out _,
+                    out _);
+            }
 
-            HandSceneObjectLocator.CaptureAndStore(
-                m_PlaybackHandRoot,
-                m_HandSide,
-                SceneObjectLocatorRole.PlaybackHandRoot,
-                out _,
-                out _);
+            CaptureMode2PlaybackLocator(HandSide.Left, m_Mode2LeftPlaybackHandRoot);
+            CaptureMode2PlaybackLocator(HandSide.Right, m_Mode2RightPlaybackHandRoot);
 
-            var vo = HandControllerVisualAlignmentService.FindVisualOffset(m_PlaybackHandRoot, m_HandSide);
+            var vo = m_PlaybackHandRoot != null
+                ? HandControllerVisualAlignmentService.FindVisualOffset(m_PlaybackHandRoot, m_HandSide)
+                : null;
             if (vo != null)
             {
                 HandSceneObjectLocator.CaptureAndStore(
@@ -362,20 +441,336 @@ namespace VRHandPoseTool.Editor
             }
         }
 
+        void CaptureMode2PlaybackLocator(HandSide handSide, Transform root)
+        {
+            var validation = HandMode2PlaybackHandResolver.ValidateManualRoot(root, handSide);
+            if (!validation.success)
+                return;
+
+            HandSceneObjectLocator.CaptureAndStore(
+                root,
+                handSide,
+                SceneObjectLocatorRole.PlaybackHandRoot,
+                out _,
+                out _);
+        }
+
+        void CaptureMode2TargetLocatorsIfPossible()
+        {
+            if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode
+                || m_GhostTargetGrabObject == null)
+                return;
+
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            if (canonicalTarget == null)
+                return;
+
+            foreach (var handSide in new[] { HandSide.Left, HandSide.Right })
+            {
+                HandSceneObjectLocator.CaptureAndStore(
+                    canonicalTarget.transform,
+                    handSide,
+                    SceneObjectLocatorRole.GrabTarget,
+                    out _,
+                    out _);
+            }
+        }
+
         void SetPlaybackHandRoot(Transform root)
         {
             m_PlaybackHandRoot = root;
             CapturePlaybackHandLocatorIfPossible();
         }
 
+        void SetMode2PlaybackHandRoot(HandSide handSide, Transform root)
+        {
+            var validation = HandMode2PlaybackHandResolver.ValidateManualRoot(root, handSide);
+            SetMode2PlaybackResolve(handSide, validation);
+            if (!validation.success)
+                return;
+
+            if (handSide == HandSide.Left)
+                m_Mode2LeftPlaybackHandRoot = root;
+            else
+                m_Mode2RightPlaybackHandRoot = root;
+
+            CaptureMode2PlaybackLocator(handSide, root);
+        }
+
+        void SetMode2PlaybackResolve(
+            HandSide handSide,
+            HandMode2PlaybackHandResolver.Result result)
+        {
+            if (handSide == HandSide.Left)
+                m_Mode2LeftPlaybackResolve = result;
+            else
+                m_Mode2RightPlaybackResolve = result;
+        }
+
+        Transform GetMode2AssignedPlaybackRoot(HandSide handSide) =>
+            handSide == HandSide.Left
+                ? m_Mode2LeftPlaybackHandRoot
+                : m_Mode2RightPlaybackHandRoot;
+
+        HandMode2PlaybackHandResolver.Result ResolveMode2PlaybackHand(
+            HandSide handSide,
+            bool allowSafeSetup)
+        {
+            var result = HandMode2PlaybackHandResolver.Resolve(
+                handSide,
+                GetMode2AssignedPlaybackRoot(handSide),
+                m_PlaybackHandRoot,
+                allowSafeSetup,
+                placementParent: null);
+            SetMode2PlaybackResolve(handSide, result);
+            if (result.success)
+            {
+                if (handSide == HandSide.Left)
+                    m_Mode2LeftPlaybackHandRoot = result.handRoot;
+                else
+                    m_Mode2RightPlaybackHandRoot = result.handRoot;
+            }
+            else
+            {
+                var assigned = GetMode2AssignedPlaybackRoot(handSide);
+                if (assigned != null
+                    && !HandMode2PlaybackHandResolver.ValidateManualRoot(assigned, handSide).success)
+                {
+                    if (handSide == HandSide.Left)
+                        m_Mode2LeftPlaybackHandRoot = null;
+                    else
+                        m_Mode2RightPlaybackHandRoot = null;
+                }
+            }
+
+            return result;
+        }
+
+        void TryPrepareMode2PlaybackHands(bool allowSafeSetup)
+        {
+            if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+
+            if (IsMode2SideConfiguredOrCaptured(HandSide.Left))
+                ResolveMode2PlaybackHand(HandSide.Left, allowSafeSetup);
+            if (IsMode2SideConfiguredOrCaptured(HandSide.Right))
+                ResolveMode2PlaybackHand(HandSide.Right, allowSafeSetup);
+            m_Mode2AutoPlaybackPrepared = true;
+            CapturePlaybackHandLocatorIfPossible();
+            SaveWindowState();
+            Repaint();
+        }
+
+        void PrepareMode2PlaybackHandsDeferred()
+        {
+            if (this == null
+                || m_WorkMode != WorkMode.Mode2_GrabPose
+                || m_GhostTargetGrabObject == null
+                || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+
+            if (ResolveMode2GrabTarget().success)
+                RecoverMode2RecordsAndBindings(applyExactMatches: true);
+            TryPrepareMode2PlaybackHands(allowSafeSetup: true);
+        }
+
+        void OnMode2TargetChanged()
+        {
+            m_LastGrabPoseRecordSummary = null;
+            m_LastGrabPoseRecordPath = null;
+            m_LastGhostPreviewSummary = null;
+            m_LastGrabMigrationSummary = null;
+            m_Mode2LeftRecord = null;
+            m_Mode2RightRecord = null;
+            m_Mode2LeftRecordManuallySelected = false;
+            m_Mode2RightRecordManuallySelected = false;
+            m_Mode2CanonicalGrabCandidate = null;
+            m_Mode2AutoPlaybackPrepared = false;
+
+            if (!Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                CaptureMode2TargetLocatorsIfPossible();
+                m_Mode2AutoPlaybackPrepared = true;
+                EditorApplication.delayCall -= PrepareMode2PlaybackHandsDeferred;
+                EditorApplication.delayCall += PrepareMode2PlaybackHandsDeferred;
+            }
+        }
+
+        HandGrabTargetResolver.Result ResolveMode2GrabTarget()
+        {
+            return HandGrabTargetResolver.Resolve(
+                m_GhostTargetGrabObject,
+                m_Mode2CanonicalGrabCandidate);
+        }
+
+        GameObject GetMode2CanonicalGrabTarget()
+        {
+            var result = ResolveMode2GrabTarget();
+            return result.success ? result.canonicalTarget : null;
+        }
+
+        XRGrabInteractable GetMode2CanonicalGrabInteractable()
+        {
+            var result = ResolveMode2GrabTarget();
+            return result.success ? result.grabInteractable : null;
+        }
+
+        bool IsMode2SideConfiguredOrCaptured(HandSide handSide)
+        {
+            if (GetMode2Record(handSide) != null)
+                return true;
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var binding = canonicalTarget != null
+                ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
+                : null;
+            return binding != null && binding.GetRecord(handSide) != null;
+        }
+
+        void UseSelectionAsMode2Target()
+        {
+            var selectedTarget = Selection.activeGameObject;
+            if (selectedTarget == null)
+            {
+                m_LastGrabMigrationMessageType = MessageType.Warning;
+                m_LastGrabMigrationSummary = "활성 Selection에 Scene GameObject가 없습니다.";
+                Repaint();
+                return;
+            }
+
+            m_GhostTargetGrabObject = selectedTarget;
+            OnMode2TargetChanged();
+        }
+
+        void DrawMode2CanonicalGrabTargetStatus(bool showAutoSetupButton)
+        {
+            if (m_GhostTargetGrabObject == null)
+                return;
+
+            var resolution = ResolveMode2GrabTarget();
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.LabelField("Target 해석", EditorStyles.miniBoldLabel);
+            EditorGUILayout.LabelField(
+                "사용자가 선택한 대상",
+                HandGrabTargetResolver.GetHierarchyPath(m_GhostTargetGrabObject.transform));
+            EditorGUILayout.LabelField(
+                "Canonical Grab Target",
+                resolution.success
+                    ? HandGrabTargetResolver.GetHierarchyPath(resolution.canonicalTarget.transform)
+                    : "(결정되지 않음)");
+
+            if (resolution.success)
+            {
+                DrawMode1StatusRow(
+                    $"{resolution.grabInteractable.GetType().Name} 확인 완료",
+                    true);
+            }
+            else if (resolution.status == HandGrabTargetResolver.ResolveStatus.MultipleCandidates)
+            {
+                EditorGUILayout.HelpBox(resolution.message, MessageType.Warning);
+                foreach (var candidate in resolution.candidates)
+                {
+                    if (candidate.interactable == null)
+                        continue;
+                    var selected = candidate.interactable == m_Mode2CanonicalGrabCandidate;
+                    var label = selected
+                        ? $"✓ Canonical: {candidate.hierarchyPath}"
+                        : $"이 후보를 Canonical로 사용: {candidate.hierarchyPath}";
+                    if (GUILayout.Button(label))
+                    {
+                        m_Mode2CanonicalGrabCandidate = candidate.interactable;
+                        m_LastGrabMigrationMessageType = MessageType.Info;
+                        m_LastGrabMigrationSummary =
+                            $"Canonical Grab Target을 선택했습니다: {candidate.hierarchyPath}";
+                        CaptureMode2TargetLocatorsIfPossible();
+                        SaveWindowState();
+                        Repaint();
+                    }
+                }
+            }
+            else
+            {
+                EditorGUILayout.HelpBox(resolution.message, MessageType.Warning);
+                if (showAutoSetupButton)
+                {
+                    using (new EditorGUI.DisabledScope(
+                        Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode))
+                    {
+                        if (GUILayout.Button("Target Grab 구성 자동 적용", GUILayout.Height(26f)))
+                            ApplyMode2TargetGrabConfiguration();
+                    }
+                    if (Application.isPlaying)
+                    {
+                        EditorGUILayout.HelpBox(
+                            "Grab 구성은 Play Mode를 종료한 뒤 Undo 지원으로 적용할 수 있습니다.",
+                            MessageType.Info);
+                    }
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(m_LastGrabMigrationSummary))
+                EditorGUILayout.HelpBox(m_LastGrabMigrationSummary, m_LastGrabMigrationMessageType);
+        }
+
+        void ApplyMode2TargetGrabConfiguration()
+        {
+            var setup = HandGrabTargetResolver.TryEnsureGrabConfiguration(
+                m_GhostTargetGrabObject,
+                m_Mode2CanonicalGrabCandidate);
+            m_LastGrabMigrationSummary = setup.message;
+            m_LastGrabMigrationMessageType = setup.success ? MessageType.Info : MessageType.Error;
+            if (setup.success)
+            {
+                m_Mode2CanonicalGrabCandidate = setup.grabInteractable;
+                CaptureMode2TargetLocatorsIfPossible();
+            }
+            SaveWindowState();
+            Repaint();
+        }
+
+        void RestoreMode2AfterPlayMode()
+        {
+            if (m_WorkMode != WorkMode.Mode2_GrabPose
+                || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+
+            if (m_GhostTargetGrabObject == null && EditorPrefs.HasKey(PkTarget))
+            {
+                var restore = new StringBuilder();
+                m_GhostTargetGrabObject = RsSceneRef<GameObject>(
+                    PkTarget,
+                    "Target Grab Object",
+                    () => HandGhostPreviewService.TryResolveSelectionGrabTarget(),
+                    restore);
+            }
+
+            HandGrabPosePendingApplyBridge.TryApplyPendingNow();
+            RecoverMode2RecordsAndBindings(applyExactMatches: true);
+            TryPrepareMode2PlaybackHands(allowSafeSetup: true);
+
+            var applyMessage = HandGrabPosePendingApplyBridge.LastApplyMessage;
+            if (!string.IsNullOrWhiteSpace(applyMessage))
+            {
+                m_LastGrabPoseRecordSummary = applyMessage;
+                m_LastGrabPoseRecordMessageType = HandGrabPosePendingApplyBridge.LastApplySucceeded
+                    ? MessageType.Info
+                    : MessageType.Warning;
+            }
+
+            SaveWindowState();
+            Repaint();
+        }
+
         void OnSelectionChanged()
         {
             if (m_GhostTargetGrabObject == null)
             {
-                var selectionTarget = HandGhostPreviewService.TryResolveSelectionGrabTarget();
+                var selectionTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                    ? Selection.activeGameObject
+                    : HandGhostPreviewService.TryResolveSelectionGrabTarget();
                 if (selectionTarget != null)
                 {
                     m_GhostTargetGrabObject = selectionTarget;
+                    OnMode2TargetChanged();
                     Repaint();
                 }
             }
@@ -417,7 +812,11 @@ namespace VRHandPoseTool.Editor
                 ? new Color(0.45f, 1f, 0.65f)
                 : new Color(0.82f, 0.82f, 0.82f);
             if (GUILayout.Button("2차 · 물체 전용 잡기 자세 만들기", GUILayout.Height(30f)))
+            {
+                if (m_WorkMode != WorkMode.Mode2_GrabPose)
+                    m_Mode2AutoPlaybackPrepared = false;
                 m_WorkMode = WorkMode.Mode2_GrabPose;
+            }
             GUI.backgroundColor = prevBg;
             EditorGUILayout.EndHorizontal();
 
@@ -725,6 +1124,8 @@ namespace VRHandPoseTool.Editor
             {
                 m_LastGrabPoseRecordSummary = null;
                 m_LastGrabPoseRecordPath = null;
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    OnMode2TargetChanged();
             }
 
             // Tracking Hand Root (읽기 전용 + 수동 지정 필드)
@@ -759,7 +1160,9 @@ namespace VRHandPoseTool.Editor
             var trackingReadiness = HandGrabPoseCaptureService.EvaluateTrackingReadiness(
                 m_HandSide,
                 m_TrackingHandRoot,
-                m_GhostTargetGrabObject);
+                m_WorkMode == WorkMode.Mode2_GrabPose
+                    ? GetMode2CanonicalGrabTarget()
+                    : m_GhostTargetGrabObject);
 
             using (new EditorGUI.IndentLevelScope(1))
             {
@@ -836,10 +1239,13 @@ namespace VRHandPoseTool.Editor
 
         void CaptureGrabPoseRecordFromTracking()
         {
+            var captureTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
             var result = HandGrabPoseCaptureService.CaptureAndSaveFromTrackingHand(
                 m_HandSide,
                 m_TrackingHandRoot,
-                m_GhostTargetGrabObject);
+                captureTarget);
 
             if (result.success)
             {
@@ -899,20 +1305,29 @@ namespace VRHandPoseTool.Editor
             {
                 m_LastGrabPoseRecordSummary = null;
                 m_LastGrabPoseRecordPath = null;
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    OnMode2TargetChanged();
             }
 
-            // 1단계에서 지정한 Playback Hand Root (읽기 전용)
+            var capturePlaybackRoot = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2AssignedPlaybackRoot(m_HandSide)
+                : m_PlaybackHandRoot;
+
             EditorGUILayout.LabelField(
                 "Playback Hand Root",
-                m_PlaybackHandRoot != null
-                    ? HandPoseCaptureService.GetHierarchyPath(m_PlaybackHandRoot)
-                    : "(없음 — 1단계에서 지정)");
+                capturePlaybackRoot != null
+                    ? HandPoseCaptureService.GetHierarchyPath(capturePlaybackRoot)
+                    : m_WorkMode == WorkMode.Mode2_GrabPose
+                        ? "(없음 — 2차 고급 설정에서 지정)"
+                        : "(없음 — 1단계에서 지정)");
 
             // 캡처 가능 조건: Play Mode + playbackHandRoot + 26본 + Target
             var grabReadiness = HandGrabPoseCaptureService.EvaluateReadiness(
                 m_HandSide,
-                m_PlaybackHandRoot,
-                m_GhostTargetGrabObject);
+                capturePlaybackRoot,
+                m_WorkMode == WorkMode.Mode2_GrabPose
+                    ? GetMode2CanonicalGrabTarget()
+                    : m_GhostTargetGrabObject);
 
             EditorGUILayout.LabelField("Play Mode", grabReadiness.isPlaying ? "Yes" : "No");
             EditorGUILayout.LabelField(
@@ -1202,23 +1617,30 @@ namespace VRHandPoseTool.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 m_LastGrabMigrationSummary = null;
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    OnMode2TargetChanged();
             }
 
             EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("Use Selection as Target Grab Object")
-                && HandGhostPreviewService.TryResolveSelectionGrabTarget() != null)
+            if (GUILayout.Button("Use Selection as Target Grab Object"))
             {
-                m_GhostTargetGrabObject = HandGhostPreviewService.TryResolveSelectionGrabTarget();
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    UseSelectionAsMode2Target();
+                else if (HandGhostPreviewService.TryResolveSelectionGrabTarget() != null)
+                    m_GhostTargetGrabObject = HandGhostPreviewService.TryResolveSelectionGrabTarget();
             }
 
             EditorGUILayout.EndHorizontal();
 
+            var effectiveTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
             var migrationReadiness = HandSideAwareGrabInteractableMigrationService.EvaluateReadiness(
-                m_GhostTargetGrabObject);
+                effectiveTarget);
 
             EditorGUILayout.LabelField(
-                "Target",
-                m_GhostTargetGrabObject != null ? m_GhostTargetGrabObject.name : "(none)");
+                m_WorkMode == WorkMode.Mode2_GrabPose ? "Canonical Grab Target" : "Target",
+                effectiveTarget != null ? effectiveTarget.name : "(none)");
             EditorGUILayout.LabelField("Grab Interactable Type", migrationReadiness.grabTypeName);
             EditorGUILayout.LabelField(
                 "HandGrabPoseBinding",
@@ -1363,7 +1785,10 @@ namespace VRHandPoseTool.Editor
 
         void ApplyHandSideGrabInteractableMigration()
         {
-            var result = HandSideAwareGrabInteractableMigrationService.TryMigrate(m_GhostTargetGrabObject);
+            var effectiveTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
+            var result = HandSideAwareGrabInteractableMigrationService.TryMigrate(effectiveTarget);
             m_LastGrabMigrationMessageType = result.success ? MessageType.Info : MessageType.Error;
             m_LastGrabMigrationSummary = result.message;
 
@@ -2583,13 +3008,20 @@ namespace VRHandPoseTool.Editor
 
         void CaptureGrabPoseRecord()
         {
+            var capturePlaybackRoot = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2AssignedPlaybackRoot(m_HandSide)
+                : m_PlaybackHandRoot;
             var result = HandGrabPoseCaptureService.CaptureAndSave(
                 m_HandSide,
-                m_PlaybackHandRoot,
-                m_GhostTargetGrabObject);
+                capturePlaybackRoot,
+                m_WorkMode == WorkMode.Mode2_GrabPose
+                    ? GetMode2CanonicalGrabTarget()
+                    : m_GhostTargetGrabObject);
 
             if (result.success)
             {
+                if (m_WorkMode == WorkMode.Mode2_GrabPose)
+                    SetMode2Record(m_HandSide, result.saveResult.asset);
                 m_LastGrabPoseRecordPath = result.saveResult.assetPath;
                 m_LastGrabPoseRecordMessageType = result.pendingApplyRegistered || string.IsNullOrEmpty(result.pendingApplyMessage)
                     ? MessageType.Info
@@ -3615,27 +4047,33 @@ namespace VRHandPoseTool.Editor
         bool IsMode2StepComplete(int step)
         {
             if (m_GhostTargetGrabObject == null && step > 1) return false;
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
             switch (step)
             {
-                case 1: return m_GhostTargetGrabObject != null;
+                case 1: return canonicalTarget != null;
                 case 2:
-                    var b2 = m_GhostTargetGrabObject?.GetComponent<HandGrabPoseBinding>();
-                    return b2 != null && b2.TryGetRecord(m_HandSide, out _);
+                    var b2 = canonicalTarget?.GetComponent<HandGrabPoseBinding>();
+                    return b2 != null
+                        && (b2.TryGetRecord(HandSide.Left, out _)
+                            || b2.TryGetRecord(HandSide.Right, out _));
                 case 3:
-                    if (m_GhostTargetGrabObject == null) return false;
-                    for (int ci = 0; ci < m_GhostTargetGrabObject.transform.childCount; ci++)
-                        if (m_GhostTargetGrabObject.transform.GetChild(ci).name == HandGhostPreviewService.GhostsRootName)
-                            return true;
-                    return false;
+                    if (canonicalTarget == null) return false;
+                    var b3 = canonicalTarget.GetComponent<HandGrabPoseBinding>();
+                    return HandMode2ConfiguredSideEvaluator.Evaluate(
+                        b3,
+                        handSide => FindMode2GhostMarker(handSide) != null).complete;
                 case 4:
                     return HandSideAwareGrabInteractableMigrationService
-                        .EvaluateReadiness(m_GhostTargetGrabObject).existingHandSideAware != null;
+                        .EvaluateReadiness(canonicalTarget).existingHandSideAware != null;
                 case 5:
                 {
-                    if (!IsMode2StepComplete(1) || !IsMode2StepComplete(2) || !IsMode2StepComplete(3))
+                    if (!IsMode2StepComplete(1) || !IsMode2StepComplete(2)
+                        || !IsMode2StepComplete(3) || !IsMode2StepComplete(4))
                         return false;
-                    var b5 = m_GhostTargetGrabObject?.GetComponent<HandGrabPoseBinding>();
-                    return b5 != null && b5.IsWristCorrectionApplied(m_HandSide);
+                    var b5 = canonicalTarget?.GetComponent<HandGrabPoseBinding>();
+                    return HandMode2ConfiguredSideEvaluator.Evaluate(
+                        b5,
+                        handSide => b5.IsWristCorrectionApplied(handSide)).complete;
                 }
                 default: return false;
             }
@@ -4379,6 +4817,16 @@ namespace VRHandPoseTool.Editor
 
         void DrawMode2Step(int step)
         {
+            if (!Application.isPlaying
+                && !EditorApplication.isPlayingOrWillChangePlaymode
+                && !m_Mode2AutoPlaybackPrepared
+                && m_GhostTargetGrabObject != null)
+            {
+                m_Mode2AutoPlaybackPrepared = true;
+                EditorApplication.delayCall -= PrepareMode2PlaybackHandsDeferred;
+                EditorApplication.delayCall += PrepareMode2PlaybackHandsDeferred;
+            }
+
             switch (step)
             {
                 case 1: DrawMode2Step1_TargetSetup(); break;
@@ -4404,32 +4852,136 @@ namespace VRHandPoseTool.Editor
                 typeof(GameObject),
                 true);
             if (EditorGUI.EndChangeCheck())
-            {
-                m_LastGrabPoseRecordSummary = null;
-                m_LastGrabPoseRecordPath = null;
-                m_LastGhostPreviewSummary = null;
-                m_LastGrabMigrationSummary = null;
-            }
+                OnMode2TargetChanged();
 
             if (GUILayout.Button("Selection을 Target으로 사용"))
-            {
-                var resolved = HandGhostPreviewService.TryResolveSelectionGrabTarget();
-                if (resolved != null)
-                    m_GhostTargetGrabObject = resolved;
-            }
+                UseSelectionAsMode2Target();
 
             if (m_GhostTargetGrabObject != null)
             {
                 EditorGUILayout.Space(4f);
                 EditorGUILayout.HelpBox(
-                    $"Target: {m_GhostTargetGrabObject.name}  |  Hand: 자동 감지",
+                    $"사용자 선택 Target: {m_GhostTargetGrabObject.name}  |  Hand: 자동 감지",
                     MessageType.None);
-                if (GUILayout.Button("다음: Grab Pose 캡처 ▶"))
-                    m_Mode2Step = 2;
+                DrawMode2CanonicalGrabTargetStatus(showAutoSetupButton: true);
+                DrawMode2PlaybackSourceSettings();
+                var targetResolved = ResolveMode2GrabTarget().success;
+                using (new EditorGUI.DisabledScope(!targetResolved))
+                {
+                    if (GUILayout.Button("다음: Grab Pose 캡처 ▶"))
+                        m_Mode2Step = 2;
+                }
             }
             else
             {
                 EditorGUILayout.HelpBox("Target Grab Object를 지정하세요.", MessageType.Warning);
+            }
+        }
+
+        void DrawMode2PlaybackSourceSettings()
+        {
+            if (Application.isPlaying)
+                return;
+
+            var leftRelevant = IsMode2SideConfiguredOrCaptured(HandSide.Left);
+            var rightRelevant = IsMode2SideConfiguredOrCaptured(HandSide.Right);
+            var left = leftRelevant
+                ? ResolveMode2PlaybackHand(HandSide.Left, allowSafeSetup: false)
+                : default;
+            var right = rightRelevant
+                ? ResolveMode2PlaybackHand(HandSide.Right, allowSafeSetup: false)
+                : default;
+            var needsManual = (leftRelevant && !left.success) || (rightRelevant && !right.success);
+            if (needsManual)
+                m_FoldMode2PlaybackSources = true;
+
+            EditorGUILayout.Space(5f);
+            m_FoldMode2PlaybackSources = EditorGUILayout.Foldout(
+                m_FoldMode2PlaybackSources,
+                "고급: Ghost 원본 손 설정");
+            if (!m_FoldMode2PlaybackSources)
+            {
+                if (!needsManual && (leftRelevant || rightRelevant))
+                {
+                    if (leftRelevant)
+                        DrawMode1StatusRow("Left Playback Hand 자동 탐색 완료", true);
+                    if (rightRelevant)
+                        DrawMode1StatusRow("Right Playback Hand 자동 탐색 완료", true);
+                }
+                return;
+            }
+
+            EditorGUI.indentLevel++;
+            EditorGUILayout.HelpBox(
+                "2차 모드는 Left/Right Edit Mode Playback Hand를 독립적으로 사용합니다. " +
+                "Tracking Hand, Runtime Clone, Ghost, 반대 손 Root는 거부됩니다.",
+                MessageType.None);
+            if (leftRelevant)
+                DrawMode2PlaybackSourceRow(HandSide.Left, left);
+            else
+                EditorGUILayout.LabelField("○  Left: 현재 캡처되지 않음 (이번 작업 대상 아님)");
+            EditorGUILayout.Space(4f);
+            if (rightRelevant)
+                DrawMode2PlaybackSourceRow(HandSide.Right, right);
+            else
+                EditorGUILayout.LabelField("○  Right: 현재 캡처되지 않음 (이번 작업 대상 아님)");
+            EditorGUI.indentLevel--;
+        }
+
+        void DrawMode2PlaybackSourceRow(
+            HandSide handSide,
+            HandMode2PlaybackHandResolver.Result current)
+        {
+            var sideLabel = HandSideUtility.GetLabel(handSide);
+            var assigned = GetMode2AssignedPlaybackRoot(handSide);
+
+            EditorGUI.BeginChangeCheck();
+            var selected = (Transform)EditorGUILayout.ObjectField(
+                $"{sideLabel} Playback Hand Root",
+                assigned,
+                typeof(Transform),
+                true);
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (handSide == HandSide.Left)
+                    m_Mode2LeftPlaybackHandRoot = selected;
+                else
+                    m_Mode2RightPlaybackHandRoot = selected;
+
+                SetMode2PlaybackHandRoot(handSide, selected);
+                current = handSide == HandSide.Left
+                    ? m_Mode2LeftPlaybackResolve
+                    : m_Mode2RightPlaybackResolve;
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button($"{sideLabel} 자동 찾기/준비"))
+                current = ResolveMode2PlaybackHand(handSide, allowSafeSetup: true);
+            if (GUILayout.Button("Selection을 해당 손으로 사용"))
+            {
+                SetMode2PlaybackHandRoot(handSide, Selection.activeTransform);
+                current = handSide == HandSide.Left
+                    ? m_Mode2LeftPlaybackResolve
+                    : m_Mode2RightPlaybackResolve;
+            }
+            EditorGUILayout.EndHorizontal();
+
+            if (current.success)
+            {
+                DrawMode1StatusRow(
+                    $"{sideLabel} Bone 검증 {current.skeletonValidation.foundBoneCount}/" +
+                    $"{HandSkeletonCatalog.RequiredBoneCount} · Mesh 확인 완료",
+                    true);
+                EditorGUILayout.LabelField(current.message, EditorStyles.miniLabel);
+            }
+            else
+            {
+                DrawMode1StatusRowWarning($"{sideLabel} Playback Hand 준비 필요");
+                EditorGUILayout.HelpBox(
+                    string.IsNullOrWhiteSpace(current.message)
+                        ? $"{sideLabel} Edit Mode 원본 손을 찾지 못했습니다. 위에서 직접 지정하세요."
+                        : current.message,
+                    MessageType.Warning);
             }
         }
 
@@ -4474,6 +5026,10 @@ namespace VRHandPoseTool.Editor
                 "양손이 추적되면 같은 프레임에 Left·Right를 모두 저장하고, " +
                 "한 손만 추적되면 해당 손만 저장합니다.",
                 MessageType.Info);
+            EditorGUILayout.HelpBox(
+                "손 자세를 만든 뒤 F8을 누르면 현재 추적 중인 손 Pose가 저장됩니다.\n" +
+                "단축키는 Edit > Shortcuts > VR Hand Pose Tool에서 변경할 수 있습니다.",
+                MessageType.None);
 
             EditorGUI.BeginChangeCheck();
             m_GhostTargetGrabObject = (GameObject)EditorGUILayout.ObjectField(
@@ -4482,17 +5038,13 @@ namespace VRHandPoseTool.Editor
                 typeof(GameObject),
                 true);
             if (EditorGUI.EndChangeCheck())
-            {
-                m_LastGrabPoseRecordSummary = null;
-                m_LastGrabPoseRecordPath = null;
-            }
+                OnMode2TargetChanged();
 
             if (GUILayout.Button("Selection을 Target으로 사용"))
-            {
-                var selectedTarget = HandGhostPreviewService.TryResolveSelectionGrabTarget();
-                if (selectedTarget != null)
-                    m_GhostTargetGrabObject = selectedTarget;
-            }
+                UseSelectionAsMode2Target();
+
+            DrawMode2CanonicalGrabTargetStatus(showAutoSetupButton: false);
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
 
             if (EditorApplication.isPlaying && !m_Mode2AutoTrackingSearched)
                 TryAutoFindMode2TrackingHands(force: false);
@@ -4506,11 +5058,11 @@ namespace VRHandPoseTool.Editor
             var leftReadiness = HandGrabPoseCaptureService.EvaluateTrackingReadiness(
                 HandSide.Left,
                 m_Mode2LeftTrackingHandRoot,
-                m_GhostTargetGrabObject);
+                canonicalTarget);
             var rightReadiness = HandGrabPoseCaptureService.EvaluateTrackingReadiness(
                 HandSide.Right,
                 m_Mode2RightTrackingHandRoot,
-                m_GhostTargetGrabObject);
+                canonicalTarget);
 
             EditorGUILayout.Space(4f);
             EditorGUILayout.LabelField("자동 감지 상태", EditorStyles.miniBoldLabel);
@@ -4612,95 +5164,72 @@ namespace VRHandPoseTool.Editor
         void CaptureMode2TrackedHandsAtOnce()
         {
             TryAutoFindMode2TrackingHands(force: true);
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var result = HandMode2TrackedPoseCaptureCoordinator.Capture(
+                canonicalTarget,
+                m_Mode2LeftTrackingHandRoot,
+                m_Mode2RightTrackingHandRoot,
+                HandGrabPosePendingApplyBridge.HasPendingApply,
+                HandGrabPoseCaptureService.EvaluateTrackingReadiness,
+                HandGrabPoseCaptureService.CaptureAndSaveFromTrackingHand);
 
-            var requests = new[]
-            {
-                (side: HandSide.Left, root: m_Mode2LeftTrackingHandRoot),
-                (side: HandSide.Right, root: m_Mode2RightTrackingHandRoot),
-            };
-
-            var summary = new StringBuilder();
-            var savedPaths = new List<string>();
-            var successCount = 0;
-            var failureCount = 0;
-            var detectedCount = 0;
-
-            foreach (var request in requests)
-            {
-                if (request.root == null)
-                    continue;
-
-                detectedCount++;
-                var readiness = HandGrabPoseCaptureService.EvaluateTrackingReadiness(
-                    request.side,
-                    request.root,
-                    m_GhostTargetGrabObject);
-
-                if (!readiness.canCapture)
-                {
-                    failureCount++;
-                    summary.AppendLine($"[{HandSideUtility.GetLabel(request.side)}] 캡처 조건 미충족");
-                    foreach (var blocker in readiness.blockers)
-                        summary.AppendLine("• " + blocker);
-                    summary.AppendLine();
-                    continue;
-                }
-
-                // 두 호출은 같은 Editor GUI 이벤트 안에서 연속 실행되므로 Unity 프레임이 진행되지 않습니다.
-                // 따라서 양손 Transform은 동일 프레임 상태로 저장됩니다.
-                var result = HandGrabPoseCaptureService.CaptureAndSaveFromTrackingHand(
-                    request.side,
-                    request.root,
-                    m_GhostTargetGrabObject);
-
-                if (result.success)
-                {
-                    successCount++;
-                    savedPaths.Add(
-                        $"{HandSideUtility.GetLabel(request.side)}: {result.saveResult.assetPath}");
-                    summary.AppendLine($"[{HandSideUtility.GetLabel(request.side)}] 저장 완료");
-                    summary.AppendLine(result.message);
-                }
-                else
-                {
-                    failureCount++;
-                    summary.AppendLine($"[{HandSideUtility.GetLabel(request.side)}] 저장 실패");
-                    summary.AppendLine(result.message);
-                    foreach (var error in result.errors)
-                        summary.AppendLine("• " + error);
-                }
-
-                summary.AppendLine();
-            }
-
-            if (detectedCount == 0)
-            {
-                m_LastGrabPoseRecordPath = null;
-                m_LastGrabPoseRecordMessageType = MessageType.Error;
-                m_LastGrabPoseRecordSummary =
-                    "추적 중인 손을 찾지 못했습니다. 손을 카메라 앞에 보인 뒤 다시 탐색하세요.";
-                Repaint();
-                return;
-            }
-
-            m_LastGrabPoseRecordPath = savedPaths.Count > 0
-                ? string.Join("\n", savedPaths)
+            if (result.leftRecord != null)
+                m_Mode2LeftRecord = result.leftRecord;
+            if (result.rightRecord != null)
+                m_Mode2RightRecord = result.rightRecord;
+            m_LastGrabPoseRecordPath = result.savedPaths != null && result.savedPaths.Count > 0
+                ? string.Join("\n", result.savedPaths)
                 : null;
-            m_LastGrabPoseRecordMessageType = successCount == 0
-                ? MessageType.Error
-                : failureCount > 0
-                    ? MessageType.Warning
-                    : MessageType.Info;
+            m_LastGrabPoseRecordMessageType = result.success
+                ? result.failureCount > 0 ? MessageType.Warning : MessageType.Info
+                : MessageType.Error;
+            m_LastGrabPoseRecordSummary = result.message;
 
-            summary.AppendLine(
-                $"한 번의 캡처 결과: 성공 {successCount}손 / 실패 {failureCount}손");
-            m_LastGrabPoseRecordSummary = summary.ToString().TrimEnd();
-
-            if (successCount > 0)
+            if (result.success)
                 Debug.Log($"[HandTrackingBatchCapture] {m_LastGrabPoseRecordSummary}");
             else
                 Debug.LogError($"[HandTrackingBatchCapture] {m_LastGrabPoseRecordSummary}");
 
+            SaveWindowState();
+            Repaint();
+        }
+
+        void CaptureMode2TrackedHandsFromShortcut()
+        {
+            if (!EditorApplication.isPlaying)
+            {
+                ShowMode2ShortcutFailure("F8 Pose 저장은 Unity Play Mode에서만 사용할 수 있습니다.");
+                return;
+            }
+            if (m_WorkMode != WorkMode.Mode2_GrabPose || m_Mode2Step != 2)
+            {
+                ShowMode2ShortcutFailure(
+                    "F8 Pose 저장은 Hand Pose Capture 창의 2차 모드 · ② Grab Pose 캡처 단계에서만 동작합니다.");
+                return;
+            }
+            if (m_GhostTargetGrabObject == null)
+            {
+                ShowMode2ShortcutFailure("F8 Pose 저장 전에 Target을 지정하세요.");
+                return;
+            }
+
+            var resolution = ResolveMode2GrabTarget();
+            if (!resolution.success)
+            {
+                ShowMode2ShortcutFailure(
+                    "F8 Pose 저장을 위한 Canonical Grab Target을 결정하지 못했습니다.\n" + resolution.message);
+                return;
+            }
+
+            CaptureMode2TrackedHandsAtOnce();
+        }
+
+        void ShowMode2ShortcutFailure(string message)
+        {
+            m_LastGrabPoseRecordPath = null;
+            m_LastGrabPoseRecordMessageType = MessageType.Error;
+            m_LastGrabPoseRecordSummary = message;
+            Debug.LogError($"[HandTrackingBatchCapture] {message}", m_GhostTargetGrabObject);
             Repaint();
         }
 
@@ -4724,17 +5253,18 @@ namespace VRHandPoseTool.Editor
                 typeof(GameObject),
                 true);
             if (EditorGUI.EndChangeCheck())
-                m_LastGhostPreviewSummary = null;
+                OnMode2TargetChanged();
 
             if (GUILayout.Button("Selection을 Target으로 사용"))
-            {
-                var selectedTarget = HandGhostPreviewService.TryResolveSelectionGrabTarget();
-                if (selectedTarget != null)
-                    m_GhostTargetGrabObject = selectedTarget;
-            }
+                UseSelectionAsMode2Target();
 
-            var binding = m_GhostTargetGrabObject != null
-                ? m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>()
+            DrawMode2CanonicalGrabTargetStatus(showAutoSetupButton: true);
+            DrawMode2RecordRecoverySection();
+            DrawMode2PlaybackSourceSettings();
+
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var binding = canonicalTarget != null
+                ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
                 : null;
             var leftRecord = binding != null ? binding.GetRecord(HandSide.Left) : null;
             var rightRecord = binding != null ? binding.GetRecord(HandSide.Right) : null;
@@ -4758,20 +5288,28 @@ namespace VRHandPoseTool.Editor
             m_GhostPulseSpeed = EditorGUILayout.Slider(
                 "Ghost Pulse Speed", m_GhostPulseSpeed, 0.5f, 2f);
 
-            var readyCount = (leftRecord != null && leftPlaybackRoot != null ? 1 : 0)
-                + (rightRecord != null && rightPlaybackRoot != null ? 1 : 0);
+            var leftReadiness = HandMode2PlaybackHandResolver.EvaluateGhostReadiness(
+                canonicalTarget,
+                HandSide.Left,
+                leftPlaybackRoot);
+            var rightReadiness = HandMode2PlaybackHandResolver.EvaluateGhostReadiness(
+                canonicalTarget,
+                HandSide.Right,
+                rightPlaybackRoot);
+            var readyCount = (leftReadiness.canCreate ? 1 : 0)
+                + (rightReadiness.canCreate ? 1 : 0);
 
             using (new EditorGUI.DisabledScope(Application.isPlaying || readyCount == 0))
             {
                 var label = readyCount == 2
                     ? "Left · Right Ghost 한 번에 생성"
-                    : $"{(leftRecord != null && leftPlaybackRoot != null ? "Left" : "Right")} Ghost 생성";
+                    : $"{(leftReadiness.canCreate ? "Left" : "Right")} Ghost 생성";
                 if (GUILayout.Button(label, GUILayout.Height(30f)))
                     CreateOrUpdateAllRecordGhosts();
             }
 
             using (new EditorGUI.DisabledScope(
-                Application.isPlaying || m_GhostTargetGrabObject == null))
+                Application.isPlaying || canonicalTarget == null))
             {
                 if (GUILayout.Button("생성된 양손 Ghost 모두 제거"))
                     RemoveAllMode2Ghosts();
@@ -4781,11 +5319,12 @@ namespace VRHandPoseTool.Editor
                 EditorGUILayout.HelpBox("Play Mode를 종료한 뒤 Ghost를 생성하세요.", MessageType.Info);
             else if (binding == null)
                 EditorGUILayout.HelpBox(
-                    "Target에 HandGrabPoseBinding이 없습니다. ② 단계 캡처 후 Play Mode를 종료하세요.",
+                    "Target에 HandGrabPoseBinding이 없습니다. 위 Record 복구에서 정확히 일치하는 Record를 적용하거나 직접 선택하세요.",
                     MessageType.Warning);
             else if (readyCount == 0)
                 EditorGUILayout.HelpBox(
-                    "캡처된 Record 또는 해당 손의 Playback Hand Root를 찾지 못했습니다.",
+                    "캡처된 Record 또는 해당 손의 Edit Mode Playback Hand를 찾지 못했습니다. " +
+                    "위 2차 모드 내부 고급 설정에서 해결하세요.",
                     MessageType.Warning);
 
             m_FoldMode2PerHandGhost = EditorGUILayout.Foldout(
@@ -4803,9 +5342,18 @@ namespace VRHandPoseTool.Editor
                 }
 
                 var advancedPlaybackRoot = ResolveMode2PlaybackHandRoot(m_HandSide);
-                if (advancedPlaybackRoot != null)
-                    SetPlaybackHandRoot(advancedPlaybackRoot);
-                DrawRecordBasedGhostSection();
+                var advancedBinding = canonicalTarget != null
+                    ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
+                    : null;
+                var advancedRecord = advancedBinding != null
+                    ? advancedBinding.GetRecord(m_HandSide)
+                    : null;
+                EditorGUILayout.LabelField(
+                    "Playback Source",
+                    advancedPlaybackRoot != null ? advancedPlaybackRoot.name : "(없음)");
+                EditorGUILayout.LabelField(
+                    "Record",
+                    advancedRecord != null ? advancedRecord.name : "(없음)");
                 EditorGUI.indentLevel--;
             }
 
@@ -4828,23 +5376,312 @@ namespace VRHandPoseTool.Editor
             }
 
             var missing = new List<string>();
-            if (record == null) missing.Add("Record");
+            if (record == null)
+            {
+                EditorGUILayout.LabelField(
+                    $"○  {sideLabel}: 현재 캡처되지 않음 (이번 작업 대상 아님)");
+                return;
+            }
             if (record != null && playbackRoot == null) missing.Add("Playback Hand Root");
             EditorGUILayout.LabelField(
                 $"○  {sideLabel}: {(missing.Count > 0 ? string.Join(", ", missing) + " 없음" : "대상 아님")}");
         }
 
-        Transform ResolveMode2PlaybackHandRoot(HandSide handSide)
+        void DrawMode2RecordRecoverySection()
         {
-            if (m_PlaybackHandRoot != null)
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var binding = canonicalTarget != null
+                ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
+                : null;
+            var leftNeedsRecovery = GetMode2Record(HandSide.Left) != null
+                && (binding == null || binding.GetRecord(HandSide.Left) == null);
+            var rightNeedsRecovery = GetMode2Record(HandSide.Right) != null
+                && (binding == null || binding.GetRecord(HandSide.Right) == null);
+            var needsRecovery = leftNeedsRecovery || rightNeedsRecovery;
+            if (binding == null && canonicalTarget != null)
+                m_FoldMode2RecordRecovery = true;
+
+            m_FoldMode2RecordRecovery = EditorGUILayout.Foldout(
+                m_FoldMode2RecordRecovery,
+                "Record 및 Binding 복구");
+            if (!m_FoldMode2RecordRecovery)
             {
-                var currentValidation = HandSkeletonCatalog.Validate(m_PlaybackHandRoot, handSide);
-                if (currentValidation.isValid)
-                    return m_PlaybackHandRoot;
+                if (binding != null)
+                {
+                    if (binding.GetRecord(HandSide.Left) != null)
+                        DrawMode1StatusRow("Left Record 확인 완료", true);
+                    if (binding.GetRecord(HandSide.Right) != null)
+                        DrawMode1StatusRow("Right Record 확인 완료", true);
+                }
+                return;
             }
 
-            var findResult = HandPlaybackHandFinder.FindPlaybackHand(handSide);
-            return findResult.success ? findResult.handRoot : null;
+            EditorGUI.indentLevel++;
+            if (canonicalTarget == null)
+            {
+                EditorGUILayout.HelpBox(
+                    "Canonical Grab Target을 먼저 결정하거나 Grab 구성을 자동 적용하세요.",
+                    MessageType.Warning);
+                EditorGUI.indentLevel--;
+                return;
+            }
+
+            foreach (var handSide in new[] { HandSide.Left, HandSide.Right })
+                DrawMode2RecordRecoveryRow(handSide, binding);
+
+            using (new EditorGUI.DisabledScope(Application.isPlaying || !needsRecovery))
+            {
+                if (GUILayout.Button("정확히 일치하는 Record와 Binding 자동 복구"))
+                    RecoverMode2RecordsAndBindings(applyExactMatches: true);
+            }
+            if (!string.IsNullOrWhiteSpace(m_LastGrabPoseRecordSummary))
+                EditorGUILayout.HelpBox(m_LastGrabPoseRecordSummary, m_LastGrabPoseRecordMessageType);
+            EditorGUI.indentLevel--;
+        }
+
+        void DrawMode2RecordRecoveryRow(HandSide handSide, HandGrabPoseBinding binding)
+        {
+            var sideLabel = HandSideUtility.GetLabel(handSide);
+            var boundRecord = binding != null ? binding.GetRecord(handSide) : null;
+            var manuallySelected = IsMode2RecordManuallySelected(handSide);
+            if (boundRecord != null && !manuallySelected)
+                SetMode2Record(handSide, boundRecord);
+
+            var selectedRecord = GetMode2Record(handSide);
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var find = HandGrabPoseRecordMatcher.FindForTarget(canonicalTarget, handSide);
+            if (selectedRecord == null && !manuallySelected && find.record != null)
+            {
+                selectedRecord = find.record;
+                SetMode2Record(handSide, selectedRecord);
+            }
+
+            EditorGUI.BeginChangeCheck();
+            var changedRecord = (HandGrabPoseRecord)EditorGUILayout.ObjectField(
+                $"{sideLabel} Record",
+                selectedRecord,
+                typeof(HandGrabPoseRecord),
+                false);
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (changedRecord != null && !changedRecord.MatchesHandSide(handSide))
+                {
+                    m_LastGrabPoseRecordMessageType = MessageType.Error;
+                    m_LastGrabPoseRecordSummary =
+                        $"{sideLabel} 슬롯에는 {changedRecord.HandSide} Record를 지정할 수 없습니다.";
+                    Debug.LogError($"[HandGrabPoseBinding] {m_LastGrabPoseRecordSummary}", changedRecord);
+                }
+                else
+                {
+                    SetMode2Record(handSide, changedRecord);
+                    SetMode2RecordManuallySelected(handSide, changedRecord != null);
+                    selectedRecord = changedRecord;
+                }
+            }
+
+            if (manuallySelected && selectedRecord != null && boundRecord != selectedRecord)
+            {
+                EditorGUILayout.LabelField(
+                    $"○  {sideLabel}: 수동 선택됨 · 적용 버튼을 눌러 현재 Target에 연결",
+                    EditorStyles.miniLabel);
+            }
+            else if (boundRecord != null)
+            {
+                DrawMode1StatusRow($"{sideLabel} Record 확인 완료 · Binding 적용 완료", true);
+            }
+            else if (find.record != null)
+            {
+                DrawMode1StatusRow($"{sideLabel} Record Locator 일치 확인 완료", true);
+            }
+            else
+            {
+                EditorGUILayout.LabelField(
+                    selectedRecord == null
+                        ? $"○  {sideLabel}: 현재 캡처되지 않음 (이번 작업 대상 아님)"
+                        : $"○  {sideLabel}: {find.message}",
+                    EditorStyles.miniLabel);
+            }
+
+            using (new EditorGUI.DisabledScope(Application.isPlaying))
+            {
+                if (GUILayout.Button($"선택한 {sideLabel} Record를 Binding에 적용"))
+                    ApplySelectedMode2Record(handSide);
+            }
+        }
+
+        HandGrabPoseRecord GetMode2Record(HandSide handSide) =>
+            handSide == HandSide.Left ? m_Mode2LeftRecord : m_Mode2RightRecord;
+
+        void SetMode2Record(HandSide handSide, HandGrabPoseRecord record)
+        {
+            if (handSide == HandSide.Left)
+                m_Mode2LeftRecord = record;
+            else
+                m_Mode2RightRecord = record;
+        }
+
+        bool IsMode2RecordManuallySelected(HandSide handSide) =>
+            handSide == HandSide.Left
+                ? m_Mode2LeftRecordManuallySelected
+                : m_Mode2RightRecordManuallySelected;
+
+        void SetMode2RecordManuallySelected(HandSide handSide, bool selected)
+        {
+            if (handSide == HandSide.Left)
+                m_Mode2LeftRecordManuallySelected = selected;
+            else
+                m_Mode2RightRecordManuallySelected = selected;
+        }
+
+        void ApplySelectedMode2Record(HandSide handSide)
+        {
+            try
+            {
+                var record = GetMode2Record(handSide);
+                var explicitManualSelection = IsMode2RecordManuallySelected(handSide);
+                var success = HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(
+                    m_GhostTargetGrabObject,
+                    handSide,
+                    record,
+                    requireExactTargetMatch: !explicitManualSelection,
+                    preferredGrabInteractable: m_Mode2CanonicalGrabCandidate,
+                    out var message);
+                m_LastGrabPoseRecordMessageType = success ? MessageType.Info : MessageType.Error;
+                m_LastGrabPoseRecordSummary = message;
+                if (success)
+                {
+                    SetMode2RecordManuallySelected(handSide, false);
+                    var resolution = ResolveMode2GrabTarget();
+                    if (resolution.success)
+                        m_Mode2CanonicalGrabCandidate = resolution.grabInteractable;
+                    var canonicalTarget = resolution.success ? resolution.canonicalTarget : null;
+                    HandGrabPosePendingApplyBridge.ClearPendingIfMatches(canonicalTarget, handSide);
+                    var playbackRoot = ResolveMode2PlaybackHandRoot(handSide);
+                    var readiness = HandMode2PlaybackHandResolver.EvaluateGhostReadiness(
+                        canonicalTarget,
+                        handSide,
+                        playbackRoot,
+                        record);
+                    var sideLabel = HandSideUtility.GetLabel(handSide);
+                    m_LastGrabPoseRecordSummary =
+                        $"{sideLabel} Record를 {(canonicalTarget != null ? canonicalTarget.name : "(없음)")} Binding에 적용했습니다.\n" +
+                        $"Binding 존재 여부: {(readiness.bindingExists ? "Yes" : "No")}\n" +
+                        $"{sideLabel} Record 연결 여부: {(readiness.recordConnected ? "Yes" : "No")}\n" +
+                        $"{sideLabel} Playback Hand 검증 여부: {(readiness.playbackHandValid ? "Yes" : "No")}\n" +
+                        $"{sideLabel} Ghost 생성 가능 여부: {(readiness.canCreate ? "Yes" : "No")}\n\n" +
+                        message;
+                }
+            }
+            catch (Exception ex)
+            {
+                m_LastGrabPoseRecordMessageType = MessageType.Error;
+                m_LastGrabPoseRecordSummary = $"Record 수동 적용 중 예외가 발생했습니다: {ex.Message}";
+                Debug.LogException(ex, m_GhostTargetGrabObject);
+            }
+            finally
+            {
+                SaveWindowState();
+                Repaint();
+            }
+        }
+
+        void RecoverMode2RecordsAndBindings(bool applyExactMatches)
+        {
+            if (Application.isPlaying || m_GhostTargetGrabObject == null)
+                return;
+
+            var resolution = ResolveMode2GrabTarget();
+            if (!resolution.success)
+            {
+                m_LastGrabPoseRecordMessageType = MessageType.Error;
+                m_LastGrabPoseRecordSummary =
+                    "Record 자동 복구 전에 Canonical Grab Target을 결정해야 합니다.\n" + resolution.message;
+                Debug.LogError($"[HandGrabPoseBinding] {m_LastGrabPoseRecordSummary}", m_GhostTargetGrabObject);
+                Repaint();
+                return;
+            }
+            var canonicalTarget = resolution.canonicalTarget;
+
+            var summary = new StringBuilder();
+            var successCount = 0;
+            var missingCount = 0;
+            foreach (var handSide in new[] { HandSide.Left, HandSide.Right })
+            {
+                var sideLabel = HandSideUtility.GetLabel(handSide);
+                if (IsMode2RecordManuallySelected(handSide))
+                {
+                    summary.AppendLine(
+                        $"○ {sideLabel}: 사용자가 직접 선택한 Record를 유지했습니다. 자동 복구 대상으로 사용하지 않습니다.");
+                    continue;
+                }
+
+                var binding = canonicalTarget.GetComponent<HandGrabPoseBinding>();
+                var boundRecord = binding != null ? binding.GetRecord(handSide) : null;
+                if (boundRecord != null)
+                {
+                    SetMode2Record(handSide, boundRecord);
+                    SetMode2RecordManuallySelected(handSide, false);
+                    summary.AppendLine($"✓ {sideLabel} Record 확인 완료 · Target Binding 적용 완료");
+                    successCount++;
+                    continue;
+                }
+
+                var find = HandGrabPoseRecordMatcher.FindForTarget(canonicalTarget, handSide);
+                if (find.record == null)
+                {
+                    summary.AppendLine($"○ {sideLabel}: 현재 캡처되지 않음 (이번 작업 대상 아님)");
+                    continue;
+                }
+
+                SetMode2Record(handSide, find.record);
+                SetMode2RecordManuallySelected(handSide, false);
+                if (!applyExactMatches)
+                {
+                    summary.AppendLine($"✓ {sideLabel} Record 확인 완료: {find.record.name}");
+                    successCount++;
+                    continue;
+                }
+
+                var applied = HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(
+                    m_GhostTargetGrabObject,
+                    handSide,
+                    find.record,
+                    requireExactTargetMatch: true,
+                    preferredGrabInteractable: resolution.grabInteractable,
+                    out var applyMessage);
+                if (applied)
+                {
+                    successCount++;
+                    HandGrabPosePendingApplyBridge.ClearPendingIfMatches(
+                        canonicalTarget,
+                        handSide);
+                    summary.AppendLine($"✓ {sideLabel} Target Binding 자동 적용 완료");
+                }
+                else
+                {
+                    missingCount++;
+                    summary.AppendLine($"⚠ {sideLabel} Binding 복구 실패: {applyMessage}");
+                }
+            }
+
+            if (summary.Length > 0)
+            {
+                m_LastGrabPoseRecordSummary = summary.ToString().TrimEnd();
+                m_LastGrabPoseRecordMessageType = successCount == 0
+                    ? MessageType.Warning
+                    : missingCount > 0 ? MessageType.Warning : MessageType.Info;
+            }
+            if (missingCount > 0)
+                Debug.LogWarning($"[HandGrabPoseBinding] {m_LastGrabPoseRecordSummary}", m_GhostTargetGrabObject);
+            else if (successCount > 0)
+                Debug.Log($"[HandGrabPoseBinding] {m_LastGrabPoseRecordSummary}", m_GhostTargetGrabObject);
+            SaveWindowState();
+            Repaint();
+        }
+
+        Transform ResolveMode2PlaybackHandRoot(HandSide handSide)
+        {
+            return ResolveMode2PlaybackHand(handSide, allowSafeSetup: false).handRoot;
         }
 
         void CreateOrUpdateAllRecordGhosts()
@@ -4852,7 +5689,10 @@ namespace VRHandPoseTool.Editor
             if (Application.isPlaying || m_GhostTargetGrabObject == null)
                 return;
 
-            var binding = m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>();
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var binding = canonicalTarget != null
+                ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
+                : null;
             if (binding == null)
             {
                 m_LastGhostPreviewMessageType = MessageType.Error;
@@ -4882,7 +5722,7 @@ namespace VRHandPoseTool.Editor
                 try
                 {
                     var result = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
-                        m_GhostTargetGrabObject,
+                        canonicalTarget,
                         playbackRoot,
                         record,
                         BuildGhostAppearanceSettings(),
@@ -4927,12 +5767,16 @@ namespace VRHandPoseTool.Editor
             if (Application.isPlaying || m_GhostTargetGrabObject == null)
                 return;
 
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            if (canonicalTarget == null)
+                return;
+
             var summary = new StringBuilder();
             var removedCount = 0;
             foreach (var handSide in new[] { HandSide.Left, HandSide.Right })
             {
                 var result = HandGhostPreviewService.RemoveGhost(
-                    m_GhostTargetGrabObject,
+                    canonicalTarget,
                     handSide);
                 if (!result.success)
                     continue;
@@ -4959,11 +5803,18 @@ namespace VRHandPoseTool.Editor
                 MessageType.Info);
 
             EditorGUILayout.LabelField(
-                "Target",
+                "사용자가 선택한 Target",
                 m_GhostTargetGrabObject != null ? m_GhostTargetGrabObject.name : "(없음)");
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            EditorGUILayout.LabelField(
+                "Canonical Grab Target",
+                canonicalTarget != null ? canonicalTarget.name : "(없음)");
 
-            var binding = m_GhostTargetGrabObject != null
-                ? m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>()
+            DrawMode2RecordRecoverySection();
+            DrawMode2PlaybackSourceSettings();
+
+            var binding = canonicalTarget != null
+                ? canonicalTarget.GetComponent<HandGrabPoseBinding>()
                 : null;
             foreach (var handSide in new[] { HandSide.Left, HandSide.Right })
             {
@@ -5001,9 +5852,6 @@ namespace VRHandPoseTool.Editor
                 {
                     ApplyHandSideDefaults(m_HandSide, advancedSide);
                     m_HandSide = advancedSide;
-                    var playbackRoot = ResolveMode2PlaybackHandRoot(m_HandSide);
-                    if (playbackRoot != null)
-                        SetPlaybackHandRoot(playbackRoot);
                 }
 
                 DrawHandSideAttachRuntimeSection(showWristAttachRecalculate: true);
@@ -5016,10 +5864,13 @@ namespace VRHandPoseTool.Editor
         /// </summary>
         void DrawWristAttachRecalculateSection()
         {
-            if (m_GhostTargetGrabObject == null)
+            var canonicalTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
+            if (canonicalTarget == null)
                 return;
 
-            var binding = m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>();
+            var binding = canonicalTarget.GetComponent<HandGrabPoseBinding>();
             if (binding == null || !binding.TryGetAttachTransform(m_HandSide, out var attachTransform))
                 return;
 
@@ -5027,7 +5878,10 @@ namespace VRHandPoseTool.Editor
             EditorGUILayout.LabelField("Controller Wrist Attach 보정", EditorStyles.miniBoldLabel);
 
             var wristName = m_HandSide == HandSide.Right ? "R_Wrist" : "L_Wrist";
-            var wristBone = FindControllerWristBoneInScene(m_HandSide, m_PlaybackHandRoot);
+            var playbackRoot = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? ResolveMode2PlaybackHandRoot(m_HandSide)
+                : m_PlaybackHandRoot;
+            var wristBone = FindControllerWristBoneInScene(m_HandSide, playbackRoot);
             var interactorCandidates = HandInteractorFinder.FindInteractorCandidates(m_HandSide);
             var interactorFound = interactorCandidates.Count > 0
                                   && interactorCandidates[0].interactor != null;
@@ -5058,7 +5912,7 @@ namespace VRHandPoseTool.Editor
                 if (!interactorFound) missing.Add("Interactor");
                 EditorGUILayout.HelpBox(
                     $"재계산 불가 — 누락: {string.Join(", ", missing)}\n" +
-                    "1차 손 준비 단계(Playback Hand Root 설정)를 먼저 완료하세요.",
+                    "2차 모드의 '고급: Ghost 원본 손 설정'에서 해당 손을 찾거나 지정하세요.",
                     MessageType.Warning);
             }
         }
@@ -5069,8 +5923,11 @@ namespace VRHandPoseTool.Editor
         /// </summary>
         void RecalculateWristAttach()
         {
-            if (m_GhostTargetGrabObject == null) return;
-            var binding = m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>();
+            var canonicalTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
+            if (canonicalTarget == null) return;
+            var binding = canonicalTarget.GetComponent<HandGrabPoseBinding>();
             if (binding == null) { Debug.LogWarning("[VRHandPoseTool] HandGrabPoseBinding이 없습니다."); return; }
             if (!binding.TryGetAttachTransform(m_HandSide, out var attachTransform))
             { Debug.LogWarning("[VRHandPoseTool] Attach Transform이 없습니다."); return; }
@@ -5078,29 +5935,32 @@ namespace VRHandPoseTool.Editor
             var previousSelection = Selection.objects;
             var previousActive = Selection.activeGameObject;
 
-            var grabInteractable = m_GhostTargetGrabObject.GetComponent<XRGrabInteractable>();
-            var wristBone = FindControllerWristBoneInScene(m_HandSide, m_PlaybackHandRoot);
+            var grabInteractable = canonicalTarget.GetComponent<XRGrabInteractable>();
+            var playbackRoot = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? ResolveMode2PlaybackHandRoot(m_HandSide)
+                : m_PlaybackHandRoot;
+            var wristBone = FindControllerWristBoneInScene(m_HandSide, playbackRoot);
             var interactorCandidates = HandInteractorFinder.FindInteractorCandidates(m_HandSide);
             var interactor = interactorCandidates.Count > 0 ? interactorCandidates[0].interactor : null;
 
             Debug.Log(
                 "[VRHandPoseTool] Attach 재계산 경로\n" +
-                $"  Target: {m_GhostTargetGrabObject.name} ({m_GhostTargetGrabObject.GetInstanceID()})\n" +
+                $"  Target: {canonicalTarget.name} ({canonicalTarget.GetInstanceID()})\n" +
                 $"  HandSide: {HandSideUtility.GetLabel(m_HandSide)}\n" +
                 $"  Attach: {attachTransform.name} (before localPos={attachTransform.localPosition:F4})\n" +
                 $"  Controller Wrist: {(wristBone != null ? wristBone.name : "(missing)")}\n" +
                 $"  Interactor: {(interactor != null ? interactor.name : "(missing)")}\n" +
                 $"  Formula: GhostWrist(Target local) × inverse(ControllerWrist in Interactor Attach)",
-                m_GhostTargetGrabObject);
+                canonicalTarget);
 
             var compute = HandAttachWristCorrectionService.TryComputeAttachLocalPose(
-                m_GhostTargetGrabObject.transform,
+                canonicalTarget.transform,
                 m_HandSide,
                 grabInteractable);
 
             if (!compute.success)
             {
-                Debug.LogWarning($"[VRHandPoseTool] Attach 재계산 실패: {compute.errorMessage}", m_GhostTargetGrabObject);
+                Debug.LogWarning($"[VRHandPoseTool] Attach 재계산 실패: {compute.errorMessage}", canonicalTarget);
                 Selection.objects = previousSelection;
                 Selection.activeGameObject = previousActive;
                 return;
@@ -5182,14 +6042,24 @@ namespace VRHandPoseTool.Editor
                 return;
             }
 
-            var binding = m_GhostTargetGrabObject.GetComponent<HandGrabPoseBinding>();
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            if (canonicalTarget == null)
+            {
+                EditorGUILayout.HelpBox(
+                    "Canonical Grab Target이 결정되지 않았습니다. ① 또는 ③ 단계에서 Target 구성을 확인하세요.",
+                    MessageType.Warning);
+                return;
+            }
+
+            var binding = canonicalTarget.GetComponent<HandGrabPoseBinding>();
             var hasBinding = binding != null;
-            var mig = HandSideAwareGrabInteractableMigrationService.EvaluateReadiness(m_GhostTargetGrabObject);
+            var mig = HandSideAwareGrabInteractableMigrationService.EvaluateReadiness(canonicalTarget);
             var hasHandSideAware = mig.existingHandSideAware != null;
-            var hasPlayer = m_GhostTargetGrabObject.GetComponentInChildren<HandGrabPosePlayer>(true) != null;
+            var hasPlayer = canonicalTarget.GetComponentInChildren<HandGrabPosePlayer>(true) != null;
 
             EditorGUILayout.LabelField("공통 설정", EditorStyles.miniBoldLabel);
-            DrawMode1StatusRow("Target Grab Object 지정", m_GhostTargetGrabObject != null);
+            DrawMode1StatusRow("사용자 Target 지정", m_GhostTargetGrabObject != null);
+            DrawMode1StatusRow("Canonical Grab Target 해석", canonicalTarget != null);
             DrawMode1StatusRow("HandGrabPoseBinding", hasBinding);
             DrawMode1StatusRow("HandSideAwareGrabInteractable", hasHandSideAware);
             DrawMode1StatusRow("HandGrabPosePlayer", hasPlayer);
@@ -5219,7 +6089,7 @@ namespace VRHandPoseTool.Editor
                 var ghostMarker = FindMode2GhostMarker(handSide);
                 var ghostReady = ghostMarker != null;
                 var ghostPrefabPath = HandGhostPreviewService.GetGhostPrefabPath(
-                    m_GhostTargetGrabObject.name,
+                    canonicalTarget.name,
                     handSide);
                 var hasPrefab = !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(ghostPrefabPath));
 
@@ -5279,11 +6149,12 @@ namespace VRHandPoseTool.Editor
 
         HandGhostPreviewMarker FindMode2GhostMarker(HandSide handSide)
         {
-            if (m_GhostTargetGrabObject == null)
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            if (canonicalTarget == null)
                 return null;
 
             var expectedSide = HandSideUtility.GetHandSideLabelForMarker(handSide);
-            var markers = m_GhostTargetGrabObject.GetComponentsInChildren<HandGhostPreviewMarker>(true);
+            var markers = canonicalTarget.GetComponentsInChildren<HandGhostPreviewMarker>(true);
             foreach (var marker in markers)
             {
                 if (marker != null
@@ -5331,10 +6202,25 @@ namespace VRHandPoseTool.Editor
             EditorPrefs.SetString(PkGrabClip, WsAssetGuid(m_GrabAnimationClip));
             EditorPrefs.SetString(PkAnimCtrl, WsAssetGuid(m_AnimatorController));
             EditorPrefs.SetString(PkGripAct,  WsAssetGuid(m_GripInputAction));
+            EditorPrefs.SetString(PkM2LeftRecord, WsAssetGuid(m_Mode2LeftRecord));
+            EditorPrefs.SetString(PkM2RightRecord, WsAssetGuid(m_Mode2RightRecord));
 
-            EditorPrefs.SetString(PkPlayback, WsSceneGoid(m_PlaybackHandRoot));
-            EditorPrefs.SetString(PkTarget,   WsSceneGoid(m_GhostTargetGrabObject));
-            EditorPrefs.SetString(PkInteract, WsSceneGoid(m_InteractorCandidate));
+            if (!Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                var leftPlayback = HandMode2PlaybackHandResolver
+                    .ValidateManualRoot(m_Mode2LeftPlaybackHandRoot, HandSide.Left).success
+                        ? m_Mode2LeftPlaybackHandRoot
+                        : null;
+                var rightPlayback = HandMode2PlaybackHandResolver
+                    .ValidateManualRoot(m_Mode2RightPlaybackHandRoot, HandSide.Right).success
+                        ? m_Mode2RightPlaybackHandRoot
+                        : null;
+                EditorPrefs.SetString(PkPlayback, WsSceneGoid(m_PlaybackHandRoot));
+                EditorPrefs.SetString(PkM2LeftPlayback, WsSceneGoid(leftPlayback));
+                EditorPrefs.SetString(PkM2RightPlayback, WsSceneGoid(rightPlayback));
+                EditorPrefs.SetString(PkTarget,   WsSceneGoid(m_GhostTargetGrabObject));
+                EditorPrefs.SetString(PkInteract, WsSceneGoid(m_InteractorCandidate));
+            }
         }
 
         void LoadWindowState()
@@ -5355,9 +6241,21 @@ namespace VRHandPoseTool.Editor
             m_GrabAnimationClip      = RsAssetRef<AnimationClip>(PkGrabClip, "Grab Animation Clip", sb);
             m_AnimatorController     = RsAssetRef<RuntimeAnimatorController>(PkAnimCtrl, "Animator Controller", sb);
             m_GripInputAction        = RsAssetRef<InputActionReference>(PkGripAct, "Grip Input Action", sb);
+            m_Mode2LeftRecord        = RsAssetRef<HandGrabPoseRecord>(PkM2LeftRecord, "Left Grab Pose Record", sb);
+            m_Mode2RightRecord       = RsAssetRef<HandGrabPoseRecord>(PkM2RightRecord, "Right Grab Pose Record", sb);
 
             m_PlaybackHandRoot       = RsSceneRef<Transform>(PkPlayback, "Playback Hand Root",
                                            () => AutoFindPlaybackHandRoot(), sb);
+            m_Mode2LeftPlaybackHandRoot = RsSceneRef<Transform>(
+                PkM2LeftPlayback,
+                "Left Playback Hand Root",
+                () => null,
+                sb);
+            m_Mode2RightPlaybackHandRoot = RsSceneRef<Transform>(
+                PkM2RightPlayback,
+                "Right Playback Hand Root",
+                () => null,
+                sb);
             m_GhostTargetGrabObject  = RsSceneRef<GameObject>(PkTarget, "Target Grab Object",
                                            () => HandGhostPreviewService.TryResolveSelectionGrabTarget(), sb);
             m_InteractorCandidate    = RsSceneRef<Component>(PkInteract, "Interactor Candidate",
@@ -5451,6 +6349,7 @@ namespace VRHandPoseTool.Editor
             m_LastAlignmentMessage = null;
             m_LastPreviewMessage = null;
             CapturePlaybackHandLocatorIfPossible();
+            CaptureMode2TargetLocatorsIfPossible();
             SaveWindowState();
         }
 
@@ -5586,10 +6485,11 @@ namespace VRHandPoseTool.Editor
             m_HandSide = (HandSide)EditorGUILayout.EnumPopup("초기화할 손", m_HandSide);
 
             var sideLabel = HandSideUtility.GetLabel(m_HandSide);
-            var targetName = m_GhostTargetGrabObject != null ? m_GhostTargetGrabObject.name : "(미지정)";
+            var canonicalTarget = GetMode2CanonicalGrabTarget();
+            var targetName = canonicalTarget != null ? canonicalTarget.name : "(미지정)";
             EditorGUILayout.LabelField("대상", $"{targetName}  ·  {sideLabel}", EditorStyles.miniLabel);
 
-            var plan = HandGrabPoseSideResetService.BuildPlan(m_GhostTargetGrabObject, m_HandSide);
+            var plan = HandGrabPoseSideResetService.BuildPlan(canonicalTarget, m_HandSide);
             if (!plan.canExecute)
             {
                 if (!string.IsNullOrEmpty(plan.blockReason))
@@ -5620,7 +6520,9 @@ namespace VRHandPoseTool.Editor
 
         void ExecuteMode2SideReset()
         {
-            var plan = HandGrabPoseSideResetService.BuildPlan(m_GhostTargetGrabObject, m_HandSide);
+            var plan = HandGrabPoseSideResetService.BuildPlan(
+                GetMode2CanonicalGrabTarget(),
+                m_HandSide);
             if (!plan.canExecute)
             {
                 m_LastMode2SideResetSummary = plan.blockReason ?? "초기화할 수 없습니다.";
@@ -5646,6 +6548,8 @@ namespace VRHandPoseTool.Editor
             m_LastGrabPoseRecordPath = null;
             m_LastGhostPreviewSummary = null;
             m_LastGrabMigrationSummary = null;
+            if (resetResult.success)
+                SetMode2Record(m_HandSide, null);
 
             m_LastMode2SideResetSummary = resetResult.message;
             m_LastMode2SideResetMessageType = resetResult.success ? MessageType.Info : MessageType.Warning;
@@ -5682,10 +6586,13 @@ namespace VRHandPoseTool.Editor
             TryAdd(m_AnimatorController,      "Animator Controller");
 
             // Ghost Prefab
-            if (m_GhostTargetGrabObject != null)
+            var ghostTarget = m_WorkMode == WorkMode.Mode2_GrabPose
+                ? GetMode2CanonicalGrabTarget()
+                : m_GhostTargetGrabObject;
+            if (ghostTarget != null)
             {
                 var ghostPath = HandGhostPreviewService.GetGhostPrefabPath(
-                    m_GhostTargetGrabObject.name, m_HandSide);
+                    ghostTarget.name, m_HandSide);
                 if (!string.IsNullOrEmpty(ghostPath)
                     && !string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(ghostPath)))
                     deletable.Add(("Ghost Prefab", ghostPath));

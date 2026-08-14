@@ -132,6 +132,22 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
+            if (!record.MatchesHandSide(handSide))
+            {
+                result.message =
+                    $"Record handSide={record.HandSide}가 Ghost handSide={handSide}와 일치하지 않습니다.";
+                return result;
+            }
+
+            var sourceValidation = HandMode2PlaybackHandResolver.ValidateManualRoot(
+                playbackHandRoot,
+                handSide);
+            if (!sourceValidation.success)
+            {
+                result.message = "Ghost 원본 손 검증 실패: " + sourceValidation.message;
+                return result;
+            }
+
             var attachInfo = ResolveAttachTransformForHandSide(targetGrabObject, handSide);
             result.attachTransformName = attachInfo.attachTransform != null
                 ? attachInfo.attachTransform.name
@@ -152,6 +168,7 @@ namespace VRHandPoseTool.Editor
             if (existingGhost != null)
             {
                 ghostRoot = existingGhost;
+                ghostRoot.SetActive(true);
                 renderers = CollectRenderers(ghostRoot);
                 StripNonVisualComponents(ghostRoot, result.strippedComponentTypes);
                 result.strippedComponentTypes.Add("(기존 고스트 갱신 — 런타임 컴포넌트 제거)");
@@ -559,6 +576,7 @@ namespace VRHandPoseTool.Editor
                 ghostsRoot,
                 false);
             ghostObject.name = HandSideUtility.BuildGhostName(targetGrabObjectName, handSide);
+            ghostObject.SetActive(true);
             return ghostObject;
         }
 

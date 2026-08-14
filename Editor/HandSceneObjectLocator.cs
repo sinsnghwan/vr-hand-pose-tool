@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using VRHandPoseTool;
 
 namespace VRHandPoseTool.Editor
@@ -14,6 +15,7 @@ namespace VRHandPoseTool.Editor
     {
         PlaybackHandRoot = 0,
         VisualOffset = 1,
+        GrabTarget = 2,
     }
 
     /// <summary>
@@ -138,6 +140,11 @@ namespace VRHandPoseTool.Editor
                 hasSmr = false;
                 skeletonValid = true;
             }
+            else if (role == SceneObjectLocatorRole.GrabTarget)
+            {
+                hasSmr = false;
+                skeletonValid = target.GetComponent<XRGrabInteractable>() != null;
+            }
 
             FindHierarchyHints(target, out var xrOriginHint, out var controllerHint);
 
@@ -214,6 +221,7 @@ namespace VRHandPoseTool.Editor
         {
             ClearStored(handSide, SceneObjectLocatorRole.PlaybackHandRoot);
             ClearStored(handSide, SceneObjectLocatorRole.VisualOffset);
+            ClearStored(handSide, SceneObjectLocatorRole.GrabTarget);
         }
 
         public static ResolveResult Resolve(
@@ -402,6 +410,25 @@ namespace VRHandPoseTool.Editor
                 if (!string.Equals(resolved.name, expectedName, StringComparison.Ordinal))
                 {
                     errorMessage = $"Visual Offset 이름 불일치 (기대: {expectedName})";
+                    return false;
+                }
+            }
+            else if (expectedRole == SceneObjectLocatorRole.GrabTarget)
+            {
+                if (resolved.GetComponent<XRGrabInteractable>() == null)
+                {
+                    errorMessage = "XRGrabInteractable이 없는 오브젝트입니다.";
+                    return false;
+                }
+
+                if (locator.transformNamePath != null
+                    && locator.transformNamePath.Length > 0
+                    && !string.Equals(
+                        resolved.name,
+                        locator.transformNamePath[locator.transformNamePath.Length - 1],
+                        StringComparison.Ordinal))
+                {
+                    errorMessage = "Target 이름이 Locator와 일치하지 않습니다.";
                     return false;
                 }
             }
