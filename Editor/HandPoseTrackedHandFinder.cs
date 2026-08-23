@@ -45,7 +45,6 @@ namespace VRHandPoseTool.Editor
         public static FindResult FindTrackedHand(HandSide handSide)
         {
             var sideLabel = HandSideUtility.GetLabel(handSide);
-            var bonePrefix = HandSideUtility.GetBonePrefix(handSide);
             var expectedHandedness = HandSideUtility.ToHandedness(handSide);
 
             var result = new FindResult
@@ -91,7 +90,7 @@ namespace VRHandPoseTool.Editor
             {
                 result.message =
                     $"조건을 만족하는 {sideLabel} 손 후보를 찾지 못했습니다.\n" +
-                    $"{bonePrefix}* 26본, SkinnedMeshRenderer, XRHandSkeletonDriver, " +
+                    $"유효한 Skinned Rig, XRHandSkeletonDriver, " +
                     $"XRHandTrackingEvents({sideLabel})가 필요합니다.";
                 return result;
             }
@@ -128,8 +127,8 @@ namespace VRHandPoseTool.Editor
             if (transform == null)
                 return false;
 
-            var validation = HandSkeletonCatalog.Validate(transform, handSide);
-            if (!validation.isValid)
+            var rig = HandSkinnedRigPoseCapture.Capture(transform);
+            if (!rig.success)
                 return false;
 
             var skinnedMesh = transform.GetComponentInChildren<SkinnedMeshRenderer>(true);
@@ -145,8 +144,6 @@ namespace VRHandPoseTool.Editor
                 return false;
 
             var jointRefCount = skeletonDriver.jointTransformReferences?.Count ?? 0;
-            if (jointRefCount != HandSkeletonCatalog.RequiredBoneCount)
-                return false;
 
             candidate = new Candidate
             {

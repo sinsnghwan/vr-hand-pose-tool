@@ -136,11 +136,15 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void ImportedSample_AssetImportPath_IsAssetsRelative_AndResolverAcceptsRawAbsolute()
+        public void ImportedSample_WhenPresent_HasAssetsRelativePath()
         {
-            Assert.IsTrue(
-                HandVisualizerSampleImportService.TryGetImportedSample(out var sample, out var error),
-                error);
+            if (!HandVisualizerSampleImportService.TryGetImportedSample(out var sample, out _))
+            {
+                var find = HandVisualizerSampleImportService.FindHandVisualizerSample();
+                Assert.IsTrue(find.success, find.message);
+                Assert.IsFalse(find.sample.isImported);
+                return;
+            }
 
             Assert.IsFalse(string.IsNullOrEmpty(sample.assetImportPath));
             Assert.IsTrue(

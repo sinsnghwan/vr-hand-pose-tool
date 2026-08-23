@@ -49,21 +49,18 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void PlaybackResolver_AcceptsMatchingSide_AndRejectsOppositeSide()
+        public void PlaybackResolver_AcceptsValidSkinnedRig_WithoutNameBasedSideGuessing()
         {
             var left = CreateValidHandHierarchy(null, HandSide.Left, "LeftHand");
 
             var accepted = HandMode2PlaybackHandResolver.ValidateManualRoot(
                 left.transform,
                 HandSide.Left);
-            var rejected = HandMode2PlaybackHandResolver.ValidateManualRoot(
-                left.transform,
-                HandSide.Right);
-
             Assert.IsTrue(accepted.success, accepted.message);
             Assert.AreEqual(HandSkeletonCatalog.RequiredBoneCount, accepted.skeletonValidation.foundBoneCount);
-            Assert.IsFalse(rejected.success);
-            StringAssert.Contains("26 Bone", rejected.message);
+            Assert.IsTrue(
+                HandMode2PlaybackHandResolver.ValidateManualRoot(left.transform, HandSide.Right).success,
+                "명시적으로 지정한 커스텀 Rig는 이름 prefix만으로 반대 손이라고 거부하지 않습니다.");
         }
 
         [Test]
@@ -740,7 +737,10 @@ namespace VRHandPoseTool.Editor.Tests
             var meshHost = CreateGameObject("Mesh", root.transform);
             var mesh = new Mesh { name = rootName + "Mesh" };
             m_OwnedObjects.Add(mesh);
-            meshHost.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
+            var renderer = meshHost.AddComponent<SkinnedMeshRenderer>();
+            renderer.sharedMesh = mesh;
+            renderer.rootBone = root.transform;
+            renderer.bones = new List<Transform>(created.Values).ToArray();
             return root;
         }
 

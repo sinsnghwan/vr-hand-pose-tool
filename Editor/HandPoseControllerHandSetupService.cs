@@ -107,10 +107,8 @@ namespace VRHandPoseTool.Editor
             HandSide handSide = HandSide.Left,
             HandGripControlMode gripControlMode = HandGripControlMode.ToolDefault)
         {
-            var bonePrefix = HandSideUtility.GetBonePrefix(handSide);
             var readiness = new Readiness
             {
-                expectedBoneCount = HandSkeletonCatalog.RequiredBoneCount,
                 blockers = new List<string>(),
                 warnings = new List<string>(),
             };
@@ -124,14 +122,12 @@ namespace VRHandPoseTool.Editor
             readiness.playbackHandName = playbackHandRoot.name;
             readiness.playbackHandHierarchyPath = HandPoseCaptureService.GetHierarchyPath(playbackHandRoot);
 
-            var validation = HandSkeletonCatalog.Validate(playbackHandRoot, handSide);
-            readiness.skeletonValid = validation.isValid;
-            readiness.boneCount = validation.foundBoneCount;
-
-            if (!validation.isValid)
-            {
-                readiness.blockers.Add($"{bonePrefix}* 본 26개 검증 실패.");
-            }
+            var rig = HandSkinnedRigPoseCapture.Capture(playbackHandRoot);
+            readiness.skeletonValid = rig.success;
+            readiness.boneCount = rig.bones?.Count ?? 0;
+            readiness.expectedBoneCount = readiness.boneCount;
+            if (!rig.success)
+                readiness.blockers.Add(rig.message);
 
             readiness.hasSkinnedMeshRenderer =
                 playbackHandRoot.GetComponentInChildren<SkinnedMeshRenderer>(true) != null;

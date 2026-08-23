@@ -251,6 +251,14 @@ namespace VRHandPoseTool.Editor
                 ? grip.inputActionReference.name
                 : null;
 
+            // Playback 계층과 공용 런타임 스크립트는 환경 설정 승인 시 미리 배치합니다.
+            // AnimatorController는 Open/Grip 촬영 완료 후 기존 ApplySetup 서비스가 연결하고 Driver를 활성화합니다.
+            var runtimeComponents = HandPlaybackRuntimeComponentSetupService.Ensure(
+                result.playbackHandRoot,
+                result.gripInputAction);
+            if (!runtimeComponents.success)
+                return Fail(result, runtimeComponents.message);
+
             // 10) 전체 재검증
             result.checklist = EvaluateChecklist(
                 handSide,

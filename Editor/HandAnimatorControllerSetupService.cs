@@ -79,20 +79,6 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            var openDiagnostic = HandAnimationClipDiagnostic.Diagnose(openClip, handSide);
-            if (!openDiagnostic.success || !openDiagnostic.isHealthy)
-            {
-                blockerMessage = $"Open Clip 진단 실패: {openClip.name}";
-                return false;
-            }
-
-            var grabDiagnostic = HandAnimationClipDiagnostic.Diagnose(grabClip, handSide);
-            if (!grabDiagnostic.success || !grabDiagnostic.isHealthy)
-            {
-                blockerMessage = $"Grab Clip 진단 실패: {grabClip.name}";
-                return false;
-            }
-
             return true;
         }
 
@@ -130,40 +116,10 @@ namespace VRHandPoseTool.Editor
             else if (existing != null)
             {
                 TryValidateExistingController(existing, openClip, grabClip, out var mismatchReason);
-                var sideLabel = HandSideUtility.GetLabel(handSide);
-                var replace = EditorUtility.DisplayDialog(
-                    $"{sideLabel}손 Animator Controller 교체",
-                    $"기존 Controller가 선택한 Open/Grab Clip 구성과 일치하지 않습니다.\n\n" +
-                    $"경로: {controllerPath}\n" +
-                    $"사유: {mismatchReason}\n\n" +
-                    "기존 파일을 삭제하고 새 Controller를 생성하시겠습니까?\n" +
-                    "(취소 시 기존 Controller는 수정하지 않습니다.)",
-                    "교체 후 생성",
-                    "취소");
-
-                if (!replace)
-                {
-                    result.message =
-                        "기존 Animator Controller와 Clip 구성이 일치하지 않아 작업을 취소했습니다. " +
-                        "기존 파일은 수정하지 않았습니다.";
-                    result.errors.Add(result.message);
-                    return result;
-                }
-
-                if (!AssetDatabase.DeleteAsset(controllerPath))
-                {
-                    result.message = $"기존 Controller 삭제 실패: {controllerPath}";
-                    result.errors.Add(result.message);
-                    return result;
-                }
-
-                controller = CreateControllerAsset(controllerPath, openClip, grabClip, out var createError);
-                if (controller == null)
-                {
-                    result.message = createError;
-                    result.errors.Add(createError);
-                    return result;
-                }
+                result.message =
+                    $"기존 Animator Controller가 자동 생성 계약과 일치하지 않아 보존했습니다: {mismatchReason}";
+                result.errors.Add(result.message);
+                return result;
             }
             else
             {
@@ -211,8 +167,6 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            var prefix = HandSideUtility.GetBonePrefix(handSide);
-            var oppositePrefix = HandSideUtility.GetOppositeBonePrefix(handSide);
             var bindings = AnimationUtility.GetCurveBindings(clip);
             if (bindings.Length == 0)
             {
@@ -225,18 +179,9 @@ namespace VRHandPoseTool.Editor
                 if (string.IsNullOrEmpty(binding.path))
                     continue;
 
-                if (binding.path.StartsWith(oppositePrefix, StringComparison.Ordinal)
-                    || binding.path.Contains("/" + oppositePrefix, StringComparison.Ordinal))
+                if (binding.type != typeof(Transform))
                 {
-                    errorMessage =
-                        $"{clip.name}: 반대 손 접두사({oppositePrefix}) binding이 포함되어 있습니다: {binding.path}";
-                    return false;
-                }
-
-                if (!binding.path.StartsWith(prefix, StringComparison.Ordinal)
-                    && !binding.path.Contains("/" + prefix, StringComparison.Ordinal))
-                {
-                    errorMessage = $"{clip.name}: {prefix}* binding이 아닙니다: {binding.path}";
+                    errorMessage = $"{clip.name}: Transform이 아닌 binding입니다: {binding.path}";
                     return false;
                 }
             }

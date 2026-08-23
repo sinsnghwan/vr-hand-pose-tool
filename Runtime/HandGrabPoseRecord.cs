@@ -237,6 +237,8 @@ namespace VRHandPoseTool
                 {
                     boneName = bone.boneName,
                     parentBoneName = bone.parentBoneName,
+                    relativePath = bone.relativePath,
+                    parentRelativePath = bone.parentRelativePath,
                     localPosition = SanitizeVector3(bone.localPosition),
                     localRotation = SanitizeQuaternion(bone.localRotation),
                     localScale = SanitizeVector3(bone.localScale),

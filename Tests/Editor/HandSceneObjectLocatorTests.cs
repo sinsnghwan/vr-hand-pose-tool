@@ -287,6 +287,8 @@ namespace VRHandPoseTool.Editor.Tests
             var mesh = new Mesh { name = "TestHandMesh" };
             m_OwnedObjects.Add(mesh);
             smr.sharedMesh = mesh;
+            smr.rootBone = root.transform;
+            smr.bones = new List<Transform>(created.Values).ToArray();
             return root;
         }
 

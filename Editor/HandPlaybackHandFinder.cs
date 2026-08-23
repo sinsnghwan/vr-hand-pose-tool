@@ -75,11 +75,10 @@ namespace VRHandPoseTool.Editor
 
             if (result.candidates.Count == 0)
             {
-                var wristBoneName = HandSideUtility.GetWristBoneName(handSide);
                 var preferredName = HandSideUtility.GetPreferredHandRootName(handSide);
                 result.message =
                     $"조건을 만족하는 {sideLabel}손 Playback Hand 후보를 찾지 못했습니다.\n" +
-                    $"{HandSideUtility.GetBonePrefix(handSide)}* 26본, SkinnedMeshRenderer, {wristBoneName} 본이 필요합니다.\n" +
+                    $"유효한 Skinned Rig가 필요합니다.\n" +
                     $"이름 힌트: {preferredName} (선택)";
                 return result;
             }
@@ -152,16 +151,12 @@ namespace VRHandPoseTool.Editor
             if (transform == null)
                 return false;
 
-            var validation = HandSkeletonCatalog.Validate(transform, handSide);
-            if (!validation.isValid)
+            var rig = HandSkinnedRigPoseCapture.Capture(transform);
+            if (!rig.success)
                 return false;
 
             var skinnedMesh = transform.GetComponentInChildren<SkinnedMeshRenderer>(true);
             if (skinnedMesh == null)
-                return false;
-
-            var wristBoneName = HandSideUtility.GetWristBoneName(handSide);
-            if (!TryFindWristBone(transform, wristBoneName, out _))
                 return false;
 
             var matchesNameHint = MatchesNameHint(transform, handSide);

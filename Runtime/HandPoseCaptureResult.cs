@@ -17,6 +17,7 @@ namespace VRHandPoseTool
 
         public string sourceHandName;
         public string targetName;
+        public HandSide handSide;
 
         public List<HandBonePoseData> bones = new();
         public List<HandJointTrackingData> joints = new();

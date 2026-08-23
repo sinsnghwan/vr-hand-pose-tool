@@ -520,6 +520,33 @@ namespace VRHandPoseTool.Editor
                 sb.AppendLine("⚠ HandSideAwareGrabInteractable 전환 불가 — 4단계에서 수동 전환하세요");
             }
 
+            // Window의 비직렬화 상태에 의존하지 않고 Domain Reload 뒤에도 Ghost까지 완성합니다.
+            // Resolver는 Tracking/Ghost/Runtime Clone을 배제하고 기존 Playback Hand를 우선 재사용합니다.
+            var playback = HandMode2PlaybackHandResolver.Resolve(
+                handSide,
+                assignedRoot: null,
+                mode1Root: null,
+                allowSafeSetup: true);
+            if (!playback.success || playback.handRoot == null)
+            {
+                message = "자동 적용 일부 실패: Binding/Player는 복구했지만 Ghost 원본 Playback Hand를 준비하지 못했습니다.\n" +
+                          playback.message;
+                return false;
+            }
+
+            var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
+                targetGameObject,
+                playback.handRoot,
+                record,
+                HandGhostAppearanceSettings.Default,
+                handSide);
+            if (!ghost.success)
+            {
+                message = "자동 적용 일부 실패: Binding/Player는 복구했지만 Ghost 생성에 실패했습니다.\n" + ghost.message;
+                return false;
+            }
+            sb.AppendLine("✓ 손별 Ghost 생성/갱신 및 Target 자식 배치 완료");
+
             sb.Append("Scene을 저장하세요.");
             EditorSceneManager.MarkSceneDirty(activeScene);
 

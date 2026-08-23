@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -43,15 +42,27 @@ namespace VRHandPoseTool.Editor
 
             var sanitizedName = SanitizeFileName(poseName.Trim());
             var basePath = $"{OutputFolder}/{sanitizedName}.asset";
-            var uniquePath = AssetDatabase.GenerateUniqueAssetPath(basePath);
 
             XRHandPoseAsset asset = null;
             try
             {
                 asset = ScriptableObject.CreateInstance<XRHandPoseAsset>();
                 PopulateAsset(asset, captureResult, poseName.Trim());
+                if (asset.bones == null || asset.bones.Count == 0 || !asset.skeletonValid)
+                    throw new InvalidOperationException("새 Pose 결과 재검증에 실패했습니다.");
 
-                AssetDatabase.CreateAsset(asset, uniquePath);
+                var existing = AssetDatabase.LoadAssetAtPath<XRHandPoseAsset>(basePath);
+                if (existing != null)
+                {
+                    // 새 결과를 메모리에서 완전히 구성·검증한 뒤 기존 GUID를 유지하며 교체합니다.
+                    EditorUtility.CopySerialized(asset, existing);
+                    UnityEngine.Object.DestroyImmediate(asset);
+                    asset = existing;
+                }
+                else
+                {
+                    AssetDatabase.CreateAsset(asset, basePath);
+                }
                 EditorUtility.SetDirty(asset);
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
@@ -61,8 +72,10 @@ namespace VRHandPoseTool.Editor
 
                 saveResult.success = true;
                 saveResult.asset = asset;
-                saveResult.assetPath = uniquePath;
-                saveResult.message = $"에셋 저장 완료: {uniquePath}";
+                saveResult.assetPath = basePath;
+                saveResult.message = existing != null
+                    ? $"에셋 안전 갱신 완료: {basePath}"
+                    : $"에셋 저장 완료: {basePath}";
             }
             catch (Exception ex)
             {
@@ -79,13 +92,7 @@ namespace VRHandPoseTool.Editor
 
         static void PopulateAsset(XRHandPoseAsset asset, HandPoseCaptureResult captureResult, string poseName)
         {
-            if (!HandSideUtility.TryInferHandSideFromBoneNames(
-                    captureResult.bones?.Select(b => b.boneName),
-                    out var handSide,
-                    out _))
-            {
-                handSide = HandSide.Left;
-            }
+            var handSide = captureResult.handSide;
 
             asset.poseName = poseName;
             asset.handedness = HandSideUtility.ToHandedness(handSide);
@@ -104,11 +111,11 @@ namespace VRHandPoseTool.Editor
             asset.bones = CloneBoneList(captureResult.bones);
             asset.joints = CloneJointList(captureResult.joints);
 
-            asset.expectedBoneCount = HandSkeletonCatalog.RequiredBoneCount;
+            asset.expectedBoneCount = asset.bones?.Count ?? 0;
             asset.capturedBoneCount = asset.bones?.Count ?? 0;
             asset.capturedJointCount = asset.joints?.Count ?? 0;
             asset.validJointPoseCount = captureResult.validJointPoseCount;
-            asset.skeletonValid = asset.capturedBoneCount == HandSkeletonCatalog.RequiredBoneCount;
+            asset.skeletonValid = asset.capturedBoneCount > 0;
 
             var summary = new StringBuilder();
             summary.AppendLine($"Pose: {poseName}");
@@ -164,6 +171,8 @@ namespace VRHandPoseTool.Editor
                 {
                     boneName = bone.boneName,
                     parentBoneName = bone.parentBoneName,
+                    relativePath = bone.relativePath,
+                    parentRelativePath = bone.parentRelativePath,
                     localPosition = bone.localPosition,
                     localRotation = bone.localRotation,
                     localScale = bone.localScale,

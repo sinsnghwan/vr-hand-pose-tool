@@ -72,30 +72,32 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
-            if (poseAsset.bones == null || poseAsset.bones.Count != HandSkeletonCatalog.RequiredBoneCount)
+            if (poseAsset.bones == null || poseAsset.bones.Count == 0)
             {
-                result.message =
-                    $"Bone 데이터가 {poseAsset.bones?.Count ?? 0}개입니다 (기대 {HandSkeletonCatalog.RequiredBoneCount}).";
+                result.message = "Bone 데이터가 없습니다.";
                 result.errors.Add(result.message);
                 return result;
             }
 
-            if (!HandSideUtility.TryInferHandSideFromBoneNames(
+            var hasPathIdentity = poseAsset.bones.All(b => b != null && !string.IsNullOrEmpty(b.relativePath));
+            var handSide = poseAsset.handedness == Handedness.Right ? HandSide.Right : HandSide.Left;
+            if (!hasPathIdentity && !HandSideUtility.TryInferHandSideFromBoneNames(
                     poseAsset.bones.Select(b => b.boneName),
-                    out var handSide,
+                    out handSide,
                     out var handSideError))
             {
                 result.message = handSideError;
                 result.errors.Add(handSideError);
                 return result;
             }
-
             var handRootName = string.IsNullOrEmpty(poseAsset.sourceHandName)
                 ? HandSideUtility.GetPreferredHandRootName(handSide)
                 : poseAsset.sourceHandName;
 
-            var fingerBoneNames = HandSkeletonCatalog.GetFingerAnimationBoneNames(handSide);
-            var boneByName = poseAsset.bones.ToDictionary(b => b.boneName, b => b);
+            var animationBones = hasPathIdentity
+                ? poseAsset.bones
+                : poseAsset.bones.Where(b =>
+                    HandSkeletonCatalog.GetFingerAnimationBoneNames(handSide).Contains(b.boneName)).ToList();
 
             EnsureOutputFolderExists();
 
@@ -107,14 +109,13 @@ namespace VRHandPoseTool.Editor
                 exportName = "Pose";
 
             var basePath = $"{OutputFolder}/{exportName}.anim";
-            var uniquePath = AssetDatabase.GenerateUniqueAssetPath(basePath);
 
             AnimationClip clip = null;
             try
             {
                 clip = new AnimationClip
                 {
-                    name = Path.GetFileNameWithoutExtension(uniquePath),
+                    name = Path.GetFileNameWithoutExtension(basePath),
                     frameRate = FrameRate,
                     legacy = false,
                 };
@@ -122,20 +123,13 @@ namespace VRHandPoseTool.Editor
                 var animatedBoneCount = 0;
                 var curveCount = 0;
 
-                foreach (var boneName in fingerBoneNames)
+                foreach (var bone in animationBones)
                 {
-                    if (!boneByName.TryGetValue(boneName, out var bone))
-                    {
-                        result.errors.Add($"Bone 데이터에 '{boneName}'이 없습니다.");
-                        continue;
-                    }
-
-                    if (!HandPoseBonePathUtility.TryBuildPathFromHandRoot(
-                            boneName,
-                            poseAsset.bones,
-                            handRootName,
-                            out var bonePath,
-                            out var pathError))
+                    var bonePath = bone.relativePath;
+                    if (string.IsNullOrEmpty(bonePath)
+                        && !HandPoseBonePathUtility.TryBuildPathFromHandRoot(
+                            bone.boneName, poseAsset.bones, handRootName,
+                            out bonePath, out var pathError))
                     {
                         result.errors.Add(pathError);
                         continue;
@@ -145,7 +139,7 @@ namespace VRHandPoseTool.Editor
                     animatedBoneCount++;
                 }
 
-                if (result.errors.Count > 0 || animatedBoneCount != fingerBoneNames.Count)
+                if (result.errors.Count > 0 || animatedBoneCount != animationBones.Count)
                 {
                     UnityEngine.Object.DestroyImmediate(clip);
                     result.message = "AnimationClip 생성 실패.";
@@ -165,7 +159,17 @@ namespace VRHandPoseTool.Editor
                     return result;
                 }
 
-                AssetDatabase.CreateAsset(clip, uniquePath);
+                var existing = AssetDatabase.LoadAssetAtPath<AnimationClip>(basePath);
+                if (existing != null)
+                {
+                    EditorUtility.CopySerialized(clip, existing);
+                    UnityEngine.Object.DestroyImmediate(clip);
+                    clip = existing;
+                }
+                else
+                {
+                    AssetDatabase.CreateAsset(clip, basePath);
+                }
                 EditorUtility.SetDirty(clip);
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();
@@ -175,14 +179,14 @@ namespace VRHandPoseTool.Editor
 
                 result.success = true;
                 result.clip = clip;
-                result.clipPath = uniquePath;
+                result.clipPath = basePath;
                 result.animatedBoneCount = animatedBoneCount;
                 result.curveCount = AnimationUtility.GetCurveBindings(clip).Length;
                 result.clipLength = clip.length;
                 result.loopTime = settings.loopTime;
                 result.legacy = clip.legacy;
                 result.message =
-                    $"AnimationClip 저장 완료: {uniquePath}\n" +
+                    $"AnimationClip {(existing != null ? "안전 갱신" : "저장")} 완료: {basePath}\n" +
                     $"본 {result.animatedBoneCount}, 커브 {result.curveCount}, 길이 {result.clipLength:F4}s, frameRate {result.frameRate}";
             }
             catch (Exception ex)

@@ -97,15 +97,16 @@ namespace VRHandPoseTool.Editor
 
             if (!TryValidateTrackingInstance(instance, handSide, out var validateError))
             {
+                Undo.DestroyObjectImmediate(instance);
+                if (folder != null && folder.childCount == 0)
+                    Undo.DestroyObjectImmediate(folder.gameObject);
                 return new SetupResult
                 {
                     success = false,
-                    trackingHandRoot = instance.transform,
-                    trackingFolder = folder,
                     prefabPath = prefabPath,
                     message =
                         $"{sideLabel} Tracking Hand 생성 직후 검증 실패:\n{validateError}\n" +
-                        $"경로: {HandPoseCaptureService.GetHierarchyPath(instance.transform)}",
+                        "생성한 오브젝트는 안전하게 제거했습니다.",
                 };
             }
 

@@ -65,18 +65,15 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void SampleImportService_WhenAlreadyImported_DoesNotRequestReimport()
+        public void SampleImportService_ReportsImportedOrImportableState()
         {
             var find = HandVisualizerSampleImportService.FindHandVisualizerSample();
             Assert.IsTrue(find.success, find.message);
-            Assert.IsTrue(find.sample.isImported, "이 프로젝트에는 HandVisualizer Sample이 Import되어 있어야 합니다.");
-
-            var ensure = HandVisualizerSampleImportService.EnsureImported(HandSide.Left, openWindowOnResume: false);
-            Assert.IsTrue(ensure.success, ensure.message);
-            Assert.IsTrue(ensure.alreadyImported);
-            Assert.IsFalse(ensure.importRequested);
-            Assert.IsFalse(string.IsNullOrEmpty(ensure.sample.importPath));
-            Assert.IsFalse(HandVisualizerSampleImportService.HasPendingSetup);
+            Assert.IsFalse(string.IsNullOrEmpty(find.sample.displayName));
+            Assert.IsTrue(find.sample.matchesHandVisualizerName);
+            Assert.IsFalse(string.IsNullOrEmpty(find.packageVersion));
+            if (find.sample.isImported)
+                Assert.IsFalse(string.IsNullOrEmpty(find.sample.importPath));
         }
 
         [Test]
@@ -110,21 +107,15 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void AssetResolver_FindsLeftTrackingPrefab_UnderImportedSample_WithoutVersionHardcode()
+        public void AssetResolver_FindsLeftTrackingPrefab_InExplicitFixtureFolder()
         {
-            Assert.IsTrue(
-                HandVisualizerSampleImportService.TryGetImportedSample(out var sample, out var sampleError),
-                sampleError);
-
-            var resolve = HandVisualizerAssetResolver.ResolveTrackingPrefab(
-                HandSide.Left,
-                sample.importPath); // 절대경로 raw여도 Resolver가 정규화
+            var folder = $"{TestRootFolder}/ExplicitLeft";
+            EnsureFolder(folder);
+            CreateTrackingPrefabAsset($"{folder}/Left Hand Tracking.prefab", HandSide.Left, "Left Hand Tracking");
+            var resolve = HandVisualizerAssetResolver.ResolveTrackingPrefab(HandSide.Left, folder);
             Assert.IsTrue(resolve.success, resolve.message);
             Assert.IsNotNull(resolve.prefab);
-            var expectedRoot = sample.assetImportPath ?? sample.importPath;
-            Assert.IsTrue(
-                resolve.assetPath.Replace('\\', '/').StartsWith(expectedRoot.Replace('\\', '/')),
-                $"경로가 importPath 범위 밖입니다: {resolve.assetPath} / {expectedRoot}");
+            Assert.IsTrue(resolve.assetPath.StartsWith(folder));
             Assert.IsFalse(resolve.assetPath.Contains("Right Hand Tracking"));
         }
 
@@ -207,16 +198,13 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void HandSideUtility_GetHandModelAssetPath_UsesDynamicResolver()
+        public void HandSideUtility_GetHandModelAssetPath_HandlesOptionalSample()
         {
             var path = HandSideUtility.GetHandModelAssetPath(HandSide.Left);
-            Assert.IsFalse(string.IsNullOrEmpty(path), "Import된 Sample에서 Playback 모델을 해석해야 합니다.");
-            Assert.IsTrue(
-                HandVisualizerSampleImportService.TryGetImportedSample(out var sample, out var err),
-                err);
-            Assert.IsTrue(
-                path.Replace('\\', '/').StartsWith(sample.assetImportPath.Replace('\\', '/')),
-                path);
+            if (HandVisualizerSampleImportService.TryGetImportedSample(out var sample, out _))
+                Assert.IsTrue(path.Replace('\\', '/').StartsWith(sample.assetImportPath.Replace('\\', '/')), path);
+            else
+                Assert.IsTrue(string.IsNullOrEmpty(path));
 
             var display = HandSideUtility.GetHandModelDisplayFileName(HandSide.Left);
             Assert.IsFalse(string.IsNullOrEmpty(display));

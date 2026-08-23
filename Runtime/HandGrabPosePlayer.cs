@@ -7,7 +7,7 @@ using UnityEngine.XR.Interaction.Toolkit.Interactors;
 namespace VRHandPoseTool
 {
     /// <summary>
-    /// Grab 시 HandGrabPoseBinding에서 해당 손 HandGrabPoseRecord를 읽어 26본 Pose를 Playback Hand에 적용합니다.
+    /// Grab 시 HandGrabPoseBinding에서 해당 손 Record를 읽어 경로 기반 Pose를 Playback Hand에 적용합니다.
     /// Playback Hand Root를 Ghost Wrist world pose에 정렬해 손 Visual을 Target에 고정합니다.
     /// Release 시 Hand Visual·Animator·ControllerHandGripAnimator를 원래 상태로 복귀시킵니다.
     /// Grab/Release 시 해당 손 방향의 Ghost Renderer를 숨기고 복구합니다.
@@ -169,7 +169,7 @@ namespace VRHandPoseTool
             if (!m_Binding.TryGetRecord(handSide, out var record) || record == null || !record.HasBoneData)
                 return;
 
-            var handRoot = FindPlaybackHand(args.interactorObject, handSide);
+            var handRoot = FindPlaybackHand(args.interactorObject, handSide, record);
             if (handRoot == null)
             {
                 Debug.LogWarning(
@@ -178,7 +178,8 @@ namespace VRHandPoseTool
                 return;
             }
 
-            if (!HandSkeletonCatalog.TryBuildBoneMap(handRoot, handSide, out var boneMap, out var mapError))
+            if (!HandRecordBoneResolver.TryBuildMap(
+                    handRoot, handSide, record, out var boneMap, out _, out var mapError))
             {
                 Debug.LogWarning(
                     $"[HandGrabPosePlayer] Bone map 생성 실패: {mapError}. 일반 Grab을 사용합니다.",
@@ -438,10 +439,13 @@ namespace VRHandPoseTool
 
             foreach (var bone in record.Bones)
             {
-                if (bone == null || string.IsNullOrEmpty(bone.boneName))
+                if (bone == null)
                     continue;
 
-                if (!boneMap.TryGetValue(bone.boneName, out var boneTransform) || boneTransform == null)
+                var identity = string.IsNullOrEmpty(bone.relativePath) ? bone.boneName : bone.relativePath;
+                if (string.IsNullOrEmpty(identity)
+                    || !boneMap.TryGetValue(identity, out var boneTransform)
+                    || boneTransform == null)
                     continue;
 
                 // Wrist 본(R_Wrist / L_Wrist): Record Pose 적용 제외.
@@ -468,6 +472,7 @@ namespace VRHandPoseTool
             return string.Equals(boneName, "R_Wrist", System.StringComparison.Ordinal)
                 || string.Equals(boneName, "L_Wrist", System.StringComparison.Ordinal);
         }
+
 
         // ── Hand Side / Hand Root 탐색 ───────────────────────────────────────────
 
@@ -521,7 +526,7 @@ namespace VRHandPoseTool
             return false;
         }
 
-        static Transform FindPlaybackHand(IXRInteractor interactor, HandSide handSide)
+        static Transform FindPlaybackHand(IXRInteractor interactor, HandSide handSide, HandGrabPoseRecord record)
         {
             var t = (interactor as Component)?.transform;
             if (t == null)
@@ -545,7 +550,7 @@ namespace VRHandPoseTool
 
             if (controllerRoot != null)
             {
-                var found = SearchForHandRootUnder(controllerRoot, handSide);
+                var found = SearchForHandRootUnder(controllerRoot, handSide, record);
                 if (found != null)
                     return found;
             }
@@ -560,7 +565,7 @@ namespace VRHandPoseTool
                 if (smr.GetComponentInParent<HandGhostPreviewMarker>() != null)
                     continue;
 
-                var candidate = FindValidHandRootAbove(smr.transform, handSide);
+                var candidate = FindValidHandRootAbove(smr.transform, handSide, record);
                 if (candidate != null)
                     return candidate;
             }
@@ -568,7 +573,7 @@ namespace VRHandPoseTool
             return null;
         }
 
-        static Transform SearchForHandRootUnder(Transform root, HandSide handSide)
+        static Transform SearchForHandRootUnder(Transform root, HandSide handSide, HandGrabPoseRecord record)
         {
             var smrs = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var smr in smrs)
@@ -579,7 +584,7 @@ namespace VRHandPoseTool
                 if (smr.GetComponentInParent<HandGhostPreviewMarker>() != null)
                     continue;
 
-                var candidate = FindValidHandRootAbove(smr.transform, handSide);
+                var candidate = FindValidHandRootAbove(smr.transform, handSide, record);
                 if (candidate != null && IsDescendantOfOrSelf(candidate, root))
                     return candidate;
             }
@@ -587,13 +592,13 @@ namespace VRHandPoseTool
             return null;
         }
 
-        static Transform FindValidHandRootAbove(Transform start, HandSide handSide)
+        static Transform FindValidHandRootAbove(Transform start, HandSide handSide, HandGrabPoseRecord record)
         {
             var current = start;
             for (var i = 0; i < MaxHierarchyDepth && current != null; i++)
             {
-                var validation = HandSkeletonCatalog.Validate(current, handSide);
-                if (validation.isValid && validation.foundBoneCount >= HandSkeletonCatalog.RequiredBoneCount)
+                if (HandRecordBoneResolver.TryBuildMap(
+                        current, handSide, record, out _, out _, out _))
                     return current;
 
                 current = current.parent;

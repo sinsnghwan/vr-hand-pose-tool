@@ -23,6 +23,15 @@ namespace VRHandPoseTool
         public string parentBoneName;
 
         /// <summary>
+        /// 선택된 Hand Root 기준 상대 경로입니다. 새 캡처의 기본 identity이며,
+        /// 비어 있으면 기존 boneName 기반 레거시 Record로 해석합니다.
+        /// </summary>
+        public string relativePath;
+
+        /// <summary>Hand Root 기준 부모 상대 경로입니다.</summary>
+        public string parentRelativePath;
+
+        /// <summary>
         /// 부모 본 기준 로컬 위치입니다. 손가락 관절 위치를 재현할 때 사용합니다.
         /// XR joint tracking position과는 다른 좌표계이므로 혼용하지 않습니다.
         /// </summary>

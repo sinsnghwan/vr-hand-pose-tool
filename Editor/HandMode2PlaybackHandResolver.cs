@@ -270,13 +270,17 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            var skeleton = HandSkeletonCatalog.Validate(root, handSide);
-            result.skeletonValidation = skeleton;
-            if (!skeleton.isValid
-                || skeleton.foundBoneCount != HandSkeletonCatalog.RequiredBoneCount)
+            var rig = HandSkinnedRigPoseCapture.Capture(root);
+            result.skeletonValidation = new HandSkeletonValidationResult
             {
-                result.message =
-                    $"{HandSideUtility.GetLabel(handSide)} 26 Bone 검증 실패: {skeleton.summary}";
+                isValid = rig.success,
+                foundBoneCount = rig.bones?.Count ?? 0,
+                expectedBoneCount = rig.bones?.Count ?? 0,
+                summary = rig.message,
+            };
+            if (!rig.success)
+            {
+                result.message = $"{HandSideUtility.GetLabel(handSide)} Skinned Rig 검증 실패: {rig.message}";
                 return false;
             }
 
@@ -288,7 +292,7 @@ namespace VRHandPoseTool.Editor
 
             result.success = true;
             result.message =
-                $"{HandSideUtility.GetLabel(handSide)} 26 Bone 및 Mesh 검증 완료: " +
+                $"{HandSideUtility.GetLabel(handSide)} Skinned Rig 검증 완료: " +
                 HandPoseCaptureService.GetHierarchyPath(root);
             return true;
         }

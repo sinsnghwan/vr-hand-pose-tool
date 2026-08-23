@@ -722,21 +722,25 @@ namespace VRHandPoseTool.Editor
             if (record == null || !record.HasBoneData)
                 return 0;
 
-            // Build name→Transform map for the ghost hierarchy
+            var usesPaths = record.Bones.All(b => b != null && !string.IsNullOrEmpty(b.relativePath));
+            // 레거시 Record만 name map을 사용합니다. 신규 Record는 정확한 상대 경로를 사용합니다.
             var boneMap = new Dictionary<string, Transform>(System.StringComparer.Ordinal);
-            foreach (var t in ghostHandRoot.GetComponentsInChildren<Transform>(true))
+            if (!usesPaths)
             {
-                if (!boneMap.ContainsKey(t.name))
-                    boneMap[t.name] = t;
+                foreach (var t in ghostHandRoot.GetComponentsInChildren<Transform>(true))
+                    if (!boneMap.ContainsKey(t.name)) boneMap[t.name] = t;
             }
 
             var count = 0;
             foreach (var bone in record.Bones)
             {
-                if (bone == null || string.IsNullOrEmpty(bone.boneName))
+                if (bone == null)
                     continue;
 
-                if (!boneMap.TryGetValue(bone.boneName, out var boneTransform) || boneTransform == null)
+                var boneTransform = usesPaths
+                    ? ghostHandRoot.Find(bone.relativePath)
+                    : boneMap.TryGetValue(bone.boneName, out var legacy) ? legacy : null;
+                if (boneTransform == null)
                     continue;
 
                 boneTransform.localPosition = bone.localPosition;

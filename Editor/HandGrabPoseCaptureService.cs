@@ -85,20 +85,11 @@ namespace VRHandPoseTool.Editor
                 readiness.playbackHandRoot = playbackHandRoot;
                 readiness.playbackHandPath = HandPoseCaptureService.GetHierarchyPath(playbackHandRoot);
 
-                if (!HandSideUtility.MatchesHandSide(playbackHandRoot, handSide))
-                    readiness.blockers.Add($"Playback Hand Root가 {sideLabel} 손과 일치하지 않습니다.");
-
-                var skeletonValidation = HandSkeletonCatalog.Validate(playbackHandRoot, handSide);
-                if (!skeletonValidation.isValid)
-                {
-                    readiness.blockers.Add($"Playback Hand skeleton 검증 실패: {skeletonValidation.summary}");
-                }
-                else
-                {
-                    readiness.boneCount = skeletonValidation.foundBoneCount;
-                    if (readiness.boneCount != readiness.expectedBoneCount)
-                        readiness.warnings.Add($"Bone 수 {readiness.boneCount} / 기대 {readiness.expectedBoneCount}");
-                }
+                var rig = HandSkinnedRigPoseCapture.Capture(playbackHandRoot);
+                readiness.boneCount = rig.bones?.Count ?? 0;
+                readiness.expectedBoneCount = readiness.boneCount;
+                if (!rig.success)
+                    readiness.blockers.Add(rig.message);
             }
 
             if (targetObject == null)
@@ -313,7 +304,8 @@ namespace VRHandPoseTool.Editor
                 // XRHandSkeletonDriver 확인
                 var skDriver = trackingHandRoot.GetComponent<XRHandSkeletonDriver>();
                 readiness.skeletonDriverPresent = skDriver != null && skDriver.enabled;
-                if (!readiness.skeletonDriverPresent)
+                var variableRig = HandSkinnedRigPoseCapture.Capture(trackingHandRoot);
+                if (!readiness.skeletonDriverPresent && !variableRig.success)
                 {
                     readiness.blockers.Add(
                         "XRHandSkeletonDriver가 없거나 비활성화되어 있습니다. " +
@@ -323,7 +315,7 @@ namespace VRHandPoseTool.Editor
                 {
                     // 본 유효성 검사
                     var skeletonValidation = HandSkeletonCatalog.Validate(trackingHandRoot, handSide);
-                    if (!skeletonValidation.isValid)
+                    if (!skeletonValidation.isValid && !variableRig.success)
                     {
                         readiness.blockers.Add($"Tracking Hand skeleton 검증 실패: {skeletonValidation.summary}");
                     }
@@ -776,72 +768,13 @@ namespace VRHandPoseTool.Editor
             out string errorMessage,
             out List<string> warnings)
         {
-            bones = new List<HandBonePoseData>();
-            errorMessage = null;
             warnings = new List<string>();
-
-            if (!HandSkeletonCatalog.TryBuildBoneMap(handRoot, handSide, out var boneMap, out var mapError))
-            {
-                errorMessage = mapError;
-                return false;
-            }
-
-            foreach (var transform in handRoot.GetComponentsInChildren<Transform>(true))
-            {
-                if (transform == handRoot)
-                    continue;
-
-                if (HandSideUtility.ContainsOppositeHandBonePrefix(transform.name, handSide))
-                {
-                    errorMessage = $"반대 손 bone '{transform.name}'이 Playback Hand Root 아래에 있습니다.";
-                    bones.Clear();
-                    return false;
-                }
-            }
-
-            foreach (var (boneName, expectedParentBoneName) in HandSkeletonCatalog.GetRequiredHierarchy(handSide))
-            {
-                if (!boneMap.TryGetValue(boneName, out var boneTransform) || boneTransform == null)
-                {
-                    errorMessage = $"필수 본 Transform을 찾을 수 없습니다: {boneName}";
-                    bones.Clear();
-                    return false;
-                }
-
-                string parentBoneName;
-                if (expectedParentBoneName == null)
-                    parentBoneName = handRoot.name;
-                else if (!boneMap.TryGetValue(expectedParentBoneName, out _))
-                {
-                    var parent = boneTransform.parent;
-                    parentBoneName = parent != null ? parent.name : handRoot.name;
-                }
-                else
-                    parentBoneName = expectedParentBoneName;
-
-                bones.Add(new HandBonePoseData
-                {
-                    boneName = boneName,
-                    parentBoneName = parentBoneName,
-                    localPosition = boneTransform.localPosition,
-                    localRotation = boneTransform.localRotation,
-                    localScale = boneTransform.localScale,
-                });
-            }
-
-            if (bones.Count == 0)
-            {
-                errorMessage = "Bone 데이터가 0개입니다.";
-                return false;
-            }
-
-            if (bones.Count != HandSkeletonCatalog.RequiredBoneCount)
-            {
-                warnings.Add(
-                    $"Bone {bones.Count}개 저장 (기대 {HandSkeletonCatalog.RequiredBoneCount}).");
-            }
-
-            return true;
+            var capture = HandSkinnedRigPoseCapture.Capture(handRoot);
+            bones = capture.bones ?? new List<HandBonePoseData>();
+            errorMessage = capture.success ? null : capture.message;
+            if (capture.success)
+                warnings.Add(capture.message);
+            return capture.success;
         }
     }
 }

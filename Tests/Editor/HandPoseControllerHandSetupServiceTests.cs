@@ -327,6 +327,26 @@ namespace VRHandPoseTool.Editor.Tests
             return go;
         }
 
+        [Test]
+        public void PreCaptureRuntimeSetup_AddsRequiredComponentsOnce_AndWaitsForController()
+        {
+            var origin = CreateGameObject("XR Origin");
+            var hand = CreateValidHandHierarchy(origin.transform, HandSide.Left, "LeftHand");
+            var grip = CreateGripActionReference(HandSide.Left);
+
+            var first = HandPlaybackRuntimeComponentSetupService.Ensure(hand.transform, grip);
+            var second = HandPlaybackRuntimeComponentSetupService.Ensure(hand.transform, grip);
+
+            Assert.IsTrue(first.success, first.message);
+            Assert.IsTrue(second.success, second.message);
+            Assert.AreEqual(1, hand.GetComponents<Animator>().Length);
+            Assert.AreEqual(1, hand.GetComponents<ControllerHandGripAnimator>().Length);
+            Assert.IsFalse(hand.GetComponent<ControllerHandGripAnimator>().enabled);
+            Assert.AreEqual(
+                1,
+                origin.GetComponentsInChildren<UnityEngine.XR.Interaction.Toolkit.Inputs.InputActionManager>(true).Length);
+        }
+
         GameObject CreateValidHandHierarchy(Transform parent, HandSide handSide, string rootName)
         {
             var root = CreateGameObject(rootName, parent);
@@ -349,6 +369,8 @@ namespace VRHandPoseTool.Editor.Tests
             var mesh = new Mesh { name = "TestHandMesh" };
             m_OwnedObjects.Add(mesh);
             smr.sharedMesh = mesh;
+            smr.rootBone = root.transform;
+            smr.bones = new List<Transform>(created.Values).ToArray();
 
             return root;
         }
