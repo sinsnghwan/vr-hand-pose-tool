@@ -1,3 +1,4 @@
+using System;
 using UnityEditor;
 using UnityEngine;
 
@@ -60,7 +61,26 @@ namespace VRHandPoseTool.Editor
                 MessageType.Info);
 
             m_Scroll = EditorGUILayout.BeginScrollView(m_Scroll);
+            try
+            {
+                DrawControls();
+            }
+            catch (Exception exception)
+            {
+                // Never let an action exception escape between GUILayout Begin/End calls.
+                // Escaping here causes Unity's secondary "Invalid GUILayout state" error.
+                m_LastMessage = "Object Ghost Maker 처리 중 오류가 발생했습니다.\n" + exception.Message;
+                m_LastMessageType = MessageType.Error;
+                Debug.LogException(exception);
+            }
+            finally
+            {
+                EditorGUILayout.EndScrollView();
+            }
+        }
 
+        void DrawControls()
+        {
             EditorGUI.BeginChangeCheck();
             m_SourceObject = (GameObject)EditorGUILayout.ObjectField(
                 "Source Object",
@@ -70,15 +90,16 @@ namespace VRHandPoseTool.Editor
             if (EditorGUI.EndChangeCheck())
                 ClearMessage();
 
-            EditorGUILayout.BeginHorizontal();
-            if (GUILayout.Button("현재 선택 사용"))
-                TryUseSelection(forceMessage: true);
-            if (GUILayout.Button("선택 해제"))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                m_SourceObject = null;
-                ClearMessage();
+                if (GUILayout.Button("현재 선택 사용"))
+                    TryUseSelection(forceMessage: true);
+                if (GUILayout.Button("선택 해제"))
+                {
+                    m_SourceObject = null;
+                    ClearMessage();
+                }
             }
-            EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.Space(8f);
             EditorGUILayout.LabelField("고스트 외형", EditorStyles.boldLabel);
@@ -103,10 +124,16 @@ namespace VRHandPoseTool.Editor
             using (new EditorGUI.DisabledScope(m_SourceObject == null || Application.isPlaying))
             {
                 var oldColor = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(0.4f, 0.85f, 1f);
-                if (GUILayout.Button("고스트 생성 / 갱신", GUILayout.Height(34f)))
-                    CreateOrUpdate();
-                GUI.backgroundColor = oldColor;
+                try
+                {
+                    GUI.backgroundColor = new Color(0.4f, 0.85f, 1f);
+                    if (GUILayout.Button("고스트 생성 / 갱신", GUILayout.Height(34f)))
+                        CreateOrUpdate();
+                }
+                finally
+                {
+                    GUI.backgroundColor = oldColor;
+                }
 
                 if (GUILayout.Button("이 오브젝트의 고스트 제거", GUILayout.Height(25f)))
                     Remove();
@@ -117,8 +144,6 @@ namespace VRHandPoseTool.Editor
 
             if (!string.IsNullOrEmpty(m_LastMessage))
                 EditorGUILayout.HelpBox(m_LastMessage, m_LastMessageType);
-
-            EditorGUILayout.EndScrollView();
         }
 
         void CreateOrUpdate()

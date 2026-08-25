@@ -14,6 +14,8 @@ namespace VRHandPoseTool.Editor
     public static class HandGhostMaterialUtility
     {
         public const string GhostFresnelShaderName = "VRHandPoseTool/HandGhostFresnel";
+        public const string GhostFresnelShaderAssetPath =
+            "Packages/com.senghwan.vr-hand-pose-tool/Shaders/HandGhostFresnel.shader";
         public const string GhostMaterialAssetPath =
             "Assets/VRHandPoseToolOutput/Materials/HandGhostFresnel.mat";
 
@@ -30,12 +32,11 @@ namespace VRHandPoseTool.Editor
         /// </summary>
         public static Material GetOrCreateGhostMaterialAsset(HandGhostAppearanceSettings appearance)
         {
-            EnsureMaterialOutputFolder();
-
             var material = AssetDatabase.LoadAssetAtPath<Material>(GhostMaterialAssetPath);
             if (material == null)
             {
                 var shader = FindGhostShader();
+                EnsureMaterialOutputFolder();
                 material = new Material(shader) { name = "HandGhostFresnel" };
                 ApplyAppearance(material, appearance);
                 AssetDatabase.CreateAsset(material, GhostMaterialAssetPath);
@@ -43,6 +44,8 @@ namespace VRHandPoseTool.Editor
             }
             else
             {
+                if (material.shader == null || material.shader.name != GhostFresnelShaderName)
+                    material.shader = FindGhostShader();
                 ApplyAppearance(material, appearance);
                 EditorUtility.SetDirty(material);
                 AssetDatabase.SaveAssets();
@@ -124,12 +127,19 @@ namespace VRHandPoseTool.Editor
             material.SetFloat(PulseAmountId, Mathf.Clamp(appearance.pulseAmount, 0.15f, 0.3f));
         }
 
-        static Shader FindGhostShader()
+        internal static Shader FindGhostShader()
         {
-            var shader = Shader.Find(GhostFresnelShaderName);
+            // Git/UPM packages do not guarantee that an otherwise unreferenced Shader has
+            // already been loaded. Resolve the package asset first, then retain Shader.Find
+            // as a fallback for embedded packages and already-loaded projects.
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(GhostFresnelShaderAssetPath);
+            if (shader == null)
+                shader = Shader.Find(GhostFresnelShaderName);
             if (shader == null)
                 throw new System.InvalidOperationException(
-                    $"고스트 셰이더를 찾지 못했습니다: {GhostFresnelShaderName}");
+                    "고스트 셰이더 에셋을 불러오지 못했습니다.\n" +
+                    $"예상 경로: {GhostFresnelShaderAssetPath}\n" +
+                    "VR Hand Tools 패키지가 완전하게 설치되었는지 확인하세요.");
 
             return shader;
         }

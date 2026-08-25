@@ -23,22 +23,19 @@ namespace VRHandPoseTool.Editor
 
         public static Material GetOrCreateMaterial(HandGhostAppearanceSettings appearance)
         {
-            EnsureOutputFolders();
-
             var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialAssetPath);
             if (material == null)
             {
-                var shader = Shader.Find(GhostShaderName);
-                if (shader == null)
-                    throw new System.InvalidOperationException(
-                        $"고스트 셰이더를 찾지 못했습니다: {GhostShaderName}");
-
+                var shader = HandGhostMaterialUtility.FindGhostShader();
+                EnsureOutputFolders();
                 material = new Material(shader) { name = "ObjectGhostFresnel" };
                 ApplyAppearance(material, appearance);
                 AssetDatabase.CreateAsset(material, MaterialAssetPath);
             }
             else
             {
+                if (material.shader == null || material.shader.name != GhostShaderName)
+                    material.shader = HandGhostMaterialUtility.FindGhostShader();
                 ApplyAppearance(material, appearance);
                 EditorUtility.SetDirty(material);
             }

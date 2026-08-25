@@ -41,47 +41,86 @@ namespace VRHandPoseTool.Editor
             if (sourceRenderers.Length == 0)
                 return Fail("선택한 오브젝트 아래에서 Renderer를 찾지 못했습니다.");
 
-            var container = GetOrCreateContainer(source, keepSourceParent);
             var ghostName = source.name + GhostSuffix;
-            var existing = FindDirectChild(container.transform, ghostName);
+            var existingContainer = FindContainer(source, keepSourceParent);
+            var existing = existingContainer != null
+                ? FindDirectChild(existingContainer.transform, ghostName)
+                : null;
 
             var created = existing == null;
             var desiredPosition = created ? source.transform.position : existing.transform.position;
             var desiredRotation = created ? source.transform.rotation : existing.transform.rotation;
             var desiredLocalScale = created ? source.transform.localScale : existing.transform.localScale;
 
-            if (existing != null)
-                Undo.DestroyObjectImmediate(existing);
-
-            var ghost = UnityEngine.Object.Instantiate(source);
-            ghost.name = ghostName;
-            Undo.RegisterCreatedObjectUndo(ghost, created ? "Create Object Ghost" : "Update Object Ghost");
-            ghost.transform.SetParent(container.transform, true);
-            ghost.transform.SetPositionAndRotation(desiredPosition, desiredRotation);
-            ghost.transform.localScale = desiredLocalScale;
-
-            var removedCount = StripNonVisualComponents(ghost);
-            var renderers = ghost.GetComponentsInChildren<Renderer>(true);
-            var material = ObjectGhostMaterialUtility.GetOrCreateMaterial(appearance);
-            foreach (var renderer in renderers)
-                ObjectGhostMaterialUtility.Apply(renderer, material);
-
-            Selection.activeGameObject = ghost;
-            EditorGUIUtility.PingObject(ghost);
-            EditorSceneManager.MarkSceneDirty(source.scene);
-            SceneView.RepaintAll();
-
-            return new Result
+            GameObject preparedGhost = null;
+            GameObject createdContainer = null;
+            try
             {
-                success = true,
-                ghost = ghost,
-                rendererCount = renderers.Length,
-                removedComponentCount = removedCount,
-                message =
-                    $"{(created ? "생성" : "갱신")} 완료: {ghost.name}\n" +
-                    $"Renderer {renderers.Length}개 · 비시각 컴포넌트 {removedCount}개 제거\n" +
-                    "원본 오브젝트는 수정하지 않았습니다.",
-            };
+                // Resolve the material before changing the hierarchy. A Git package shader
+                // may not be loaded yet, so the material utility resolves its package asset.
+                var material = ObjectGhostMaterialUtility.GetOrCreateMaterial(appearance);
+
+                preparedGhost = UnityEngine.Object.Instantiate(source);
+                preparedGhost.name = ghostName;
+
+                // The clone is not registered with Undo until it is fully prepared. This
+                // prevents a failed strip/material operation from leaving a partial ghost.
+                var removedCount = StripNonVisualComponents(preparedGhost);
+                var renderers = preparedGhost.GetComponentsInChildren<Renderer>(true);
+                if (renderers.Length == 0)
+                    throw new InvalidOperationException("복제된 고스트에서 Renderer가 모두 사라졌습니다.");
+
+                foreach (var renderer in renderers)
+                    ObjectGhostMaterialUtility.Apply(renderer, material);
+
+                var container = existingContainer;
+                if (container == null)
+                {
+                    container = GetOrCreateContainer(source, keepSourceParent);
+                    createdContainer = container;
+                }
+                Undo.RegisterCreatedObjectUndo(
+                    preparedGhost,
+                    created ? "Create Object Ghost" : "Update Object Ghost");
+                preparedGhost.transform.SetParent(container.transform, true);
+                preparedGhost.transform.SetPositionAndRotation(desiredPosition, desiredRotation);
+                preparedGhost.transform.localScale = desiredLocalScale;
+
+                // Replace only after the new ghost is fully prepared and positioned. If any
+                // earlier operation fails, the previous valid ghost remains untouched.
+                if (existing != null)
+                    Undo.DestroyObjectImmediate(existing);
+
+                Selection.activeGameObject = preparedGhost;
+                EditorGUIUtility.PingObject(preparedGhost);
+                EditorSceneManager.MarkSceneDirty(source.scene);
+                SceneView.RepaintAll();
+
+                var result = new Result
+                {
+                    success = true,
+                    ghost = preparedGhost,
+                    rendererCount = renderers.Length,
+                    removedComponentCount = removedCount,
+                    message =
+                        $"{(created ? "생성" : "갱신")} 완료: {preparedGhost.name}\n" +
+                        $"Renderer {renderers.Length}개 · 비시각 컴포넌트 {removedCount}개 제거\n" +
+                        "원본 오브젝트는 수정하지 않았습니다.",
+                };
+                preparedGhost = null;
+                createdContainer = null;
+                return result;
+            }
+            catch (Exception exception)
+            {
+                if (preparedGhost != null)
+                    UnityEngine.Object.DestroyImmediate(preparedGhost);
+                if (createdContainer != null && createdContainer.transform.childCount == 0)
+                    UnityEngine.Object.DestroyImmediate(createdContainer);
+
+                Debug.LogException(exception);
+                return Fail("일반 오브젝트 고스트 생성에 실패했습니다.\n" + exception.Message);
+            }
         }
 
         public static Result RemoveForSource(GameObject source, bool keepSourceParent)
@@ -168,23 +207,61 @@ namespace VRHandPoseTool.Editor
             return null;
         }
 
-        static int StripNonVisualComponents(GameObject ghost)
+        internal static int StripNonVisualComponents(GameObject ghost)
         {
             var removed = 0;
-            var transforms = ghost.GetComponentsInChildren<Transform>(true);
-            foreach (var transform in transforms)
+            var componentsToRemove = new List<Component>();
+            foreach (var transform in ghost.GetComponentsInChildren<Transform>(true))
             {
-                var components = transform.GetComponents<Component>();
-                foreach (var component in components)
+                foreach (var component in transform.GetComponents<Component>())
                 {
                     if (component == null || component is Transform || IsVisualComponent(component))
                         continue;
-
-                    Undo.DestroyObjectImmediate(component);
-                    removed++;
+                    componentsToRemove.Add(component);
                 }
             }
+
+            // Remove components that commonly depend on physics first. In particular,
+            // user MonoBehaviours may use RequireComponent(Rigidbody); deleting the body
+            // first makes Unity reject the operation and leaves behaviour on the ghost.
+            componentsToRemove.Sort((left, right) =>
+                GetRemovalPriority(right).CompareTo(GetRemovalPriority(left)));
+
+            foreach (var component in componentsToRemove)
+            {
+                if (component == null)
+                    continue;
+
+                UnityEngine.Object.DestroyImmediate(component);
+                if (component == null)
+                    removed++;
+            }
+
+            var remaining = new List<string>();
+            foreach (var transform in ghost.GetComponentsInChildren<Transform>(true))
+            {
+                foreach (var component in transform.GetComponents<Component>())
+                {
+                    if (component != null && component is not Transform && !IsVisualComponent(component))
+                        remaining.Add(component.GetType().Name);
+                }
+            }
+
+            if (remaining.Count > 0)
+                throw new InvalidOperationException(
+                    "고스트에서 비시각 컴포넌트를 안전하게 제거하지 못했습니다: " +
+                    string.Join(", ", remaining));
+
             return removed;
+        }
+
+        static int GetRemovalPriority(Component component)
+        {
+            if (component is MonoBehaviour) return 500;
+            if (component is Joint) return 400;
+            if (component is Collider) return 300;
+            if (component is Rigidbody) return 200;
+            return 350;
         }
 
         static bool IsVisualComponent(Component component)
