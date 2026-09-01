@@ -54,6 +54,8 @@ namespace VRHandPoseTool.Editor
             public List<string> warnings;
             public bool pendingApplyRegistered;
             public string pendingApplyMessage;
+            public HandGhostPreviewService.GhostResult immediateGhostPreview;
+            public bool hidLegacyObjectGhost;
         }
 
         /// <summary>
@@ -377,6 +379,34 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
+            if (EditorApplication.isPlaying)
+            {
+                result.immediateGhostPreview =
+                    HandGhostPreviewService.CreateOrUpdatePlayModeGhostFromRecord(
+                        targetObject,
+                        handRoot,
+                        saveResult.asset,
+                        HandGhostAppearanceSettings.Default,
+                        handSide);
+                if (!result.immediateGhostPreview.success)
+                {
+                    result.errors.Add(result.immediateGhostPreview.message);
+                    result.message =
+                        "손 모양 Record는 저장했지만 촬영 직후 손 Ghost를 표시하지 못했습니다.\n" +
+                        "원인:\n" + result.immediateGhostPreview.message + "\n" +
+                        "저장된 Record: " + saveResult.assetPath;
+                    return result;
+                }
+
+                if (pendingObjectGhostAnchor != null)
+                {
+                    result.hidLegacyObjectGhost =
+                        RuntimeObjectGhostPersistenceService.HideRestoredGhostDuringPlay(
+                            pendingObjectGhostAnchor,
+                            targetObject.name);
+                }
+            }
+
             if (pendingObjectGhostAnchor != null && !saveResult.pendingApplyRegistered)
             {
                 result.errors.Add(saveResult.pendingApplyMessage);
@@ -391,6 +421,14 @@ namespace VRHandPoseTool.Editor
             summary.AppendLine(saveResult.message);
             summary.AppendLine($"Bone {result.boneCount} ({sourceLabel})");
             summary.AppendLine($"captureSource={captureSource} · capturedWhileGrabbed=false");
+            if (result.immediateGhostPreview.success)
+            {
+                summary.AppendLine("✓ 촬영 직후 손 Ghost가 현재 Play Mode의 실제 물체에 표시됐습니다.");
+                summary.AppendLine(
+                    $"Ghost: {GetHierarchyPath(result.immediateGhostPreview.ghostRoot.transform)}");
+            }
+            if (result.hidLegacyObjectGhost)
+                summary.AppendLine("✓ 이전 버전의 Object Ghost는 현재 Play에서 숨겼습니다.");
             if (pendingObjectGhostAnchor != null)
                 summary.AppendLine(
                     $"Play 종료 후 {pendingObjectGhostAnchor.name}에 실제 런타임 물체용 손 Ghost 연결 설정을 적용합니다.");
@@ -410,6 +448,22 @@ namespace VRHandPoseTool.Editor
 
             result.message = summary.ToString().TrimEnd();
             return result;
+        }
+
+        static string GetHierarchyPath(Transform transform)
+        {
+            if (transform == null)
+                return "(없음)";
+
+            var names = new Stack<string>();
+            var current = transform;
+            while (current != null)
+            {
+                names.Push(current.name);
+                current = current.parent;
+            }
+
+            return string.Join("/", names);
         }
 
         // ── Hand Tracking 기반 캡처 (Step 2 메인) ──

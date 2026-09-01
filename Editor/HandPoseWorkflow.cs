@@ -241,6 +241,7 @@ namespace VRHandPoseTool.Editor
             }
 
             var newRecords = new Dictionary<HandSide, HandGrabPoseRecord>();
+            var captureMessages = new List<string>();
             foreach (var side in sides)
             {
                 var anchorLocatorJson = side == HandSide.Left
@@ -255,16 +256,19 @@ namespace VRHandPoseTool.Editor
                 if (!captured.success)
                     return Fail($"{side} Scene 손 촬영 실패: {captured.message}");
                 newRecords[side] = captured.saveResult.asset;
+                captureMessages.Add(
+                    $"[{HandSideUtility.GetLabel(side)} 촬영 결과]\n{captured.message}");
             }
 
             foreach (var pair in newRecords) m_Records[pair.Key] = pair.Value;
             Phase = HandPoseWorkflowPhase.Completed;
             SessionSelection = selection;
             Message =
-                $"{selection} Scene 손 Record 저장 완료. " +
+                $"{selection} Scene 손 촬영 완료. 현재 Play Mode의 실제 물체에 손 Ghost를 즉시 표시했습니다.\n" +
                 (runtimeObjectGhostAnchor != null
-                    ? "Play Mode를 종료하면 실제 런타임 물체에 손 Ghost를 연결하는 설정을 적용합니다."
-                    : "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.");
+                    ? "Play Mode를 종료하면 다음 실행에서도 자동 생성되도록 연결 설정을 저장합니다."
+                    : "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.") +
+                "\n\n" + string.Join("\n\n", captureMessages);
             return true;
         }
 

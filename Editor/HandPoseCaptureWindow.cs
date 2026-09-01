@@ -751,12 +751,26 @@ namespace VRHandPoseTool.Editor
                 && m_RuntimeObjectGhostAnchor != null);
             EditorGUILayout.HelpBox(status.message, status.messageType);
 
+            if (m_Workflow.HasError && !string.IsNullOrWhiteSpace(m_Workflow.Message))
+                EditorGUILayout.HelpBox(m_Workflow.Message, MessageType.Error);
+
+            if (!EditorApplication.isPlaying
+                && !HandGrabPosePendingApplyBridge.LastApplySucceeded
+                && !string.IsNullOrWhiteSpace(HandGrabPosePendingApplyBridge.LastApplyMessage))
+            {
+                EditorGUILayout.HelpBox(
+                    "Play 종료 후 손 Ghost 연결 저장 실패:\n" +
+                    HandGrabPosePendingApplyBridge.LastApplyMessage,
+                    MessageType.Error);
+            }
+
             if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose
                 && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
             {
                 EditorGUILayout.LabelField(
                     "Scene 손은 XR Hands 설정 없이 Play Mode에서 직접 자세를 만든 뒤 촬영합니다. " +
-                    "촬영 후 Play Mode를 종료하면 Ghost가 자동 적용됩니다.",
+                    "촬영 버튼을 누르면 현재 실제 물체에 손 Ghost가 즉시 표시되고, " +
+                    "Play Mode 종료 후 다음 실행용 연결 설정이 저장됩니다.",
                     EditorStyles.wordWrappedMiniLabel);
                 return;
             }

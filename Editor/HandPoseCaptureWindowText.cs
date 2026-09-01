@@ -85,8 +85,10 @@ namespace VRHandPoseTool.Editor
                     mode == HandPoseWorkflowMode.BasicOpenGrip
                         ? $"완료 · {SelectionLabel(selection)} Open/Grip 애니메이션이 완성되었습니다."
                         : EditorApplication.isPlaying
-                            ? $"촬영 완료 · {SelectionLabel(selection)} 자세를 저장했습니다. 현재 Play 중에는 Ghost가 아직 생성되지 않는 것이 정상입니다. Play Mode를 종료하면 자동 적용합니다."
-                        : $"완료 · {SelectionLabel(selection)} 잡기 자세와 고스트가 적용되었습니다.",
+                            ? objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                                ? $"촬영 완료 · {SelectionLabel(selection)} 손 Ghost를 현재 실제 물체에 즉시 표시했습니다. Play Mode 종료 후 다음 실행용 연결도 저장합니다."
+                                : $"촬영 완료 · {SelectionLabel(selection)} 자세를 저장했습니다. Play Mode를 종료하면 자동 적용합니다."
+                            : $"완료 · {SelectionLabel(selection)} 잡기 자세와 고스트가 적용되었습니다.",
                     MessageType.Info);
 
             if (!EditorApplication.isPlaying)
@@ -123,7 +125,7 @@ namespace VRHandPoseTool.Editor
             {
                 return new Status(
                     "대기 · 지정한 Scene 손으로 물체를 잡는 자세를 만든 뒤 촬영하세요. " +
-                    "촬영 후 Play Mode를 종료하면 Ghost가 남습니다.",
+                    "촬영 버튼을 누르면 현재 실제 물체에 손 Ghost가 즉시 표시됩니다.",
                     MessageType.Info);
             }
 

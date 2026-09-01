@@ -232,6 +232,33 @@ namespace VRHandPoseTool.Editor
             return true;
         }
 
+        /// <summary>
+        /// 새 방식의 손 Ghost를 촬영한 현재 Play 세션에서는 이전 버전이 남긴 Object Ghost를
+        /// 즉시 숨깁니다. Play 종료 후에는 RuntimeHandGhostAttachment 설정 성공 시 영구 제거됩니다.
+        /// </summary>
+        internal static bool HideRestoredGhostDuringPlay(
+            GameObject persistentAnchor,
+            string sourceName)
+        {
+            if (!EditorApplication.isPlaying || persistentAnchor == null)
+                return false;
+
+            var container = FindDirectChild(
+                persistentAnchor.transform,
+                ObjectGhostPreviewService.GhostRootName);
+            if (container == null)
+                return false;
+
+            var ghostName = RuntimeHandGhostAttachment.GetStableObjectName(sourceName)
+                + ObjectGhostPreviewService.GhostSuffix;
+            var ghost = FindDirectChild(container.transform, ghostName);
+            if (ghost == null)
+                return false;
+
+            ghost.SetActive(false);
+            return true;
+        }
+
         static string GetStableSourceName(string sourceName)
         {
             var value = string.IsNullOrWhiteSpace(sourceName)

@@ -123,6 +123,14 @@ namespace VRHandPoseTool.Editor.Tests
                 HandSide.Right,
                 includeTargetIdentity: true,
                 captureSource: HandGrabPoseCaptureService.CaptureSourceSceneHand);
+            var ghostsRoot = CreateGameObject(
+                HandGhostPreviewService.GhostsRootName,
+                target.transform);
+            var hiddenRuntimeGhost = CreateGameObject(
+                HandSideUtility.BuildGhostName(target.name, HandSide.Right),
+                ghostsRoot.transform);
+            var hiddenSettings = hiddenRuntimeGhost.AddComponent<GhostDisplaySettings>();
+            hiddenSettings.Configure(false, Color.cyan);
 
             try
             {
@@ -155,6 +163,61 @@ namespace VRHandPoseTool.Editor.Tests
                     AssetDatabase.DeleteAsset(ghostPrefabPath);
                 AssetDatabase.Refresh();
             }
+        }
+
+        [Test]
+        public void PlayModeCapturePreview_CreatesImmediatelyUnderActualTarget_AndUpdatesInPlace()
+        {
+            var target = CreateGameObject("ImmediatePreviewRuntimeTarget");
+            target.AddComponent<XRGrabInteractable>();
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+            right.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh.bounds =
+                new Bounds(Vector3.zero, Vector3.one * 0.1f);
+            var record = CreateRecord(
+                target,
+                HandSide.Right,
+                includeTargetIdentity: true,
+                captureSource: HandGrabPoseCaptureService.CaptureSourceSceneHand);
+
+            var outsidePlay = HandGhostPreviewService.CreateOrUpdatePlayModeGhostFromRecord(
+                target,
+                right.transform,
+                record,
+                HandGhostAppearanceSettings.Default,
+                HandSide.Right);
+            Assert.IsFalse(outsidePlay.success);
+            StringAssert.Contains("Play Mode", outsidePlay.message);
+
+            var first = HandGhostPreviewService.CreateOrUpdatePlayModeGhostFromRecordForTest(
+                target,
+                right.transform,
+                record,
+                HandGhostAppearanceSettings.Default,
+                HandSide.Right);
+
+            Assert.IsTrue(first.success, first.message);
+            Assert.AreSame(target.transform, first.ghostRoot.transform.parent.parent);
+            Assert.AreNotSame(hiddenRuntimeGhost, first.ghostRoot);
+            Assert.IsFalse(hiddenSettings.GhostVisible);
+            StringAssert.EndsWith(
+                HandGhostPreviewService.CapturePreviewSuffix,
+                first.ghostRoot.name);
+            Assert.IsTrue(first.ghostRoot.GetComponent<GhostDisplaySettings>().GhostVisible);
+            StringAssert.Contains("즉시 손 Ghost 표시 완료", first.message);
+
+            var second = HandGhostPreviewService.CreateOrUpdatePlayModeGhostFromRecordForTest(
+                target,
+                right.transform,
+                record,
+                HandGhostAppearanceSettings.Default,
+                HandSide.Right);
+
+            Assert.IsTrue(second.success, second.message);
+            Assert.AreSame(first.ghostRoot, second.ghostRoot);
+            Assert.IsTrue(second.wasUpdated);
+            Assert.AreEqual(
+                2,
+                target.transform.Find(HandGhostPreviewService.GhostsRootName).childCount);
         }
 
         [Test]

@@ -20,6 +20,7 @@ namespace VRHandPoseTool.Editor
             "Assets/VRHandPoseToolOutput/GrabSnapshots/Left_Grab_Bone.asset";
         public const string LeftHandGhostSuffix = "_LeftHand_Ghost";
         public const string LeftHandSide = "Left";
+        public const string CapturePreviewSuffix = "_CapturePreview";
 
         public const string GhostsPrefabFolder = "Assets/VRHandPoseToolOutput/Ghosts";
 
@@ -102,13 +103,79 @@ namespace VRHandPoseTool.Editor
             HandGhostAppearanceSettings appearance,
             HandSide handSide)
         {
+            return CreateOrUpdateGhostFromRecordInternal(
+                targetGrabObject,
+                playbackHandRoot,
+                record,
+                appearance,
+                handSide,
+                playModePreview: false,
+                requirePlayModeForPreview: true);
+        }
+
+        /// <summary>
+        /// 촬영 직후 현재 Play Mode의 실제 Grab Target 아래에 손 Ghost를 즉시 표시합니다.
+        /// 이 인스턴스는 Play Mode 종료 시 사라지는 확인용 미리보기이며, 영구 Prefab/Binding은
+        /// Pending Apply가 Edit Mode 복귀 후 별도로 생성합니다.
+        /// </summary>
+        public static GhostResult CreateOrUpdatePlayModeGhostFromRecord(
+            GameObject targetGrabObject,
+            Transform playbackHandRoot,
+            HandGrabPoseRecord record,
+            HandGhostAppearanceSettings appearance,
+            HandSide handSide)
+        {
+            return CreateOrUpdateGhostFromRecordInternal(
+                targetGrabObject,
+                playbackHandRoot,
+                record,
+                appearance,
+                handSide,
+                playModePreview: true,
+                requirePlayModeForPreview: true);
+        }
+
+        // requirePlayModeForPreview=false는 EditMode Test에서 Play Mode 전용 생성 경로 자체를
+        // 검증하기 위한 용도입니다. 제품 코드에서는 public wrapper가 항상 true를 전달합니다.
+        internal static GhostResult CreateOrUpdatePlayModeGhostFromRecordForTest(
+            GameObject targetGrabObject,
+            Transform playbackHandRoot,
+            HandGrabPoseRecord record,
+            HandGhostAppearanceSettings appearance,
+            HandSide handSide)
+        {
+            return CreateOrUpdateGhostFromRecordInternal(
+                targetGrabObject,
+                playbackHandRoot,
+                record,
+                appearance,
+                handSide,
+                playModePreview: true,
+                requirePlayModeForPreview: false);
+        }
+
+        static GhostResult CreateOrUpdateGhostFromRecordInternal(
+            GameObject targetGrabObject,
+            Transform playbackHandRoot,
+            HandGrabPoseRecord record,
+            HandGhostAppearanceSettings appearance,
+            HandSide handSide,
+            bool playModePreview,
+            bool requirePlayModeForPreview)
+        {
             var result = new GhostResult
             {
                 targetGrabObject = targetGrabObject,
                 strippedComponentTypes = new List<string>(),
             };
 
-            if (Application.isPlaying)
+            if (playModePreview && requirePlayModeForPreview && !Application.isPlaying)
+            {
+                result.message = "촬영 직후 고스트 미리보기는 Play Mode에서만 생성할 수 있습니다.";
+                return result;
+            }
+
+            if (!playModePreview && Application.isPlaying)
             {
                 result.message = "고스트는 Play Mode를 종료한 뒤 생성하세요.";
                 return result;
@@ -157,9 +224,12 @@ namespace VRHandPoseTool.Editor
 
             // Ghost 컨테이너를 Target 자식으로 생성/탐색합니다.
             // Target 이동 시 Ghost도 함께 이동하도록 Target의 자식 계층에 배치합니다.
-            var ghostsRoot = EnsureGhostsRootForTarget(targetGrabObject);
+            var useUndo = !playModePreview;
+            var ghostsRoot = EnsureGhostsRootForTarget(targetGrabObject, useUndo);
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
-            var existingGhost = FindExistingGhost(ghostsRoot, targetGrabObject, handSide);
+            var existingGhost = playModePreview
+                ? FindExistingPlayModePreview(ghostsRoot, targetGrabObject, handSide)
+                : FindExistingGhost(ghostsRoot, targetGrabObject, handSide);
             result.wasUpdated = existingGhost != null;
 
             GameObject ghostRoot;
@@ -176,17 +246,24 @@ namespace VRHandPoseTool.Editor
             else
             {
                 ghostRoot = ClonePlaybackHand(playbackHandRoot, ghostsRoot.transform, targetGrabObject.name, handSide);
+                if (playModePreview)
+                    ghostRoot.name += CapturePreviewSuffix;
                 StripNonVisualComponents(ghostRoot, result.strippedComponentTypes);
-                AddMarker(ghostRoot, targetGrabObject, sideLabel);
+                AddMarker(ghostRoot, targetGrabObject, sideLabel, useUndo);
                 renderers = CollectRenderers(ghostRoot);
 
                 var createdMaterials = new List<Material>();
                 HandGhostMaterialUtility.ApplyGhostMaterials(renderers, appearance, createdMaterials);
-                Undo.RegisterCreatedObjectUndo(ghostRoot, "Create Hand Ghost");
+                if (useUndo)
+                    Undo.RegisterCreatedObjectUndo(ghostRoot, "Create Hand Ghost");
             }
 
             var skinnedRenderers = ghostRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            var remapResult = RemapGhostSkinnedMeshes(ghostRoot, playbackHandRoot, skinnedRenderers);
+            var remapResult = RemapGhostSkinnedMeshes(
+                ghostRoot,
+                playbackHandRoot,
+                skinnedRenderers,
+                useUndo);
             result.remappedRendererCount = remapResult.remappedRendererCount;
             result.remappedBoneCount = remapResult.remappedBoneCount;
             if (!remapResult.success)
@@ -195,7 +272,8 @@ namespace VRHandPoseTool.Editor
                     result,
                     ghostRoot,
                     createdNewGhost,
-                    BuildFailureMessage("SkinnedMeshRenderer bone 재매핑 실패", remapResult.errors));
+                    BuildFailureMessage("SkinnedMeshRenderer bone 재매핑 실패", remapResult.errors),
+                    useUndo);
             }
 
             // Ghost root를 Target 기준 localPosition/Rotation으로 직접 배치합니다.
@@ -210,11 +288,16 @@ namespace VRHandPoseTool.Editor
 
             if (existingGhost != null)
             {
-                Undo.RecordObject(ghostRoot.transform, "Update Hand Ghost");
+                if (useUndo)
+                    Undo.RecordObject(ghostRoot.transform, "Update Hand Ghost");
                 HandGhostMaterialUtility.UpdateGhostAppearance(renderers, appearance);
             }
 
-            EnsureDisplaySettings(ghostRoot, appearance.rimColor);
+            EnsureDisplaySettings(
+                ghostRoot,
+                appearance.rimColor,
+                useUndo,
+                forceVisible: playModePreview);
 
             var validation = ValidateGhostSkinning(playbackHandRoot, ghostRoot.transform);
             result.originalTransformReferenceCount = validation.originalTransformReferenceCount;
@@ -227,13 +310,25 @@ namespace VRHandPoseTool.Editor
                     result,
                     ghostRoot,
                     createdNewGhost,
-                    BuildFailureMessage("고스트 SkinnedMeshRenderer 검증 실패", validation.errors));
+                    BuildFailureMessage("고스트 SkinnedMeshRenderer 검증 실패", validation.errors),
+                    useUndo);
             }
 
             result.ghostRoot = ghostRoot;
             result.success = true;
             result.summary = BuildSummaryFromRecord(result, ghostRoot, attachInfo, remapResult, validation, appearance, handSide, record);
             result.message = result.summary;
+
+            if (playModePreview)
+            {
+                result.summary =
+                    "Play Mode 즉시 손 Ghost 표시 완료\n" +
+                    $"생성 위치: {GetHierarchyPath(ghostRoot.transform)}\n" +
+                    result.summary;
+                result.message = result.summary;
+                SceneView.RepaintAll();
+                return result;
+            }
 
             // Ghost Prefab을 Project Asset으로 저장합니다.
             // Play Mode 종료 후 씬이 바뀌어도 Prefab Asset으로 복원 가능합니다.
@@ -494,15 +589,24 @@ namespace VRHandPoseTool.Editor
         /// Target Grab Object 아래에 VRHandPoseTool_Ghosts 컨테이너를 생성하거나 기존 것을 반환합니다.
         /// Ghost가 Target의 자식이 되므로 Rifle 등을 이동·회전해도 Ghost가 함께 따라옵니다.
         /// </summary>
-        static GameObject EnsureGhostsRootForTarget(GameObject targetGrabObject)
+        static GameObject EnsureGhostsRootForTarget(
+            GameObject targetGrabObject,
+            bool useUndo = true)
         {
             var existing = FindGhostsRootUnder(targetGrabObject.transform);
             if (existing != null)
                 return existing;
 
             var root = new GameObject(GhostsRootName);
-            Undo.RegisterCreatedObjectUndo(root, "Create Hand Ghost Root");
-            Undo.SetTransformParent(root.transform, targetGrabObject.transform, "Parent Ghost Root to Target");
+            if (useUndo)
+            {
+                Undo.RegisterCreatedObjectUndo(root, "Create Hand Ghost Root");
+                Undo.SetTransformParent(root.transform, targetGrabObject.transform, "Parent Ghost Root to Target");
+            }
+            else
+            {
+                root.transform.SetParent(targetGrabObject.transform, false);
+            }
             root.transform.localPosition = Vector3.zero;
             root.transform.localRotation = Quaternion.identity;
             root.transform.localScale = Vector3.one;
@@ -557,6 +661,9 @@ namespace VRHandPoseTool.Editor
                 if (marker == null)
                     continue;
 
+                if (marker.name.EndsWith(CapturePreviewSuffix, StringComparison.Ordinal))
+                    continue;
+
                 if (marker.TargetGrabObjectInstanceId == targetId
                     && string.Equals(marker.HandSide, sideLabel, StringComparison.Ordinal))
                 {
@@ -565,6 +672,21 @@ namespace VRHandPoseTool.Editor
             }
 
             var expectedName = HandSideUtility.BuildGhostName(targetGrabObject.name, handSide);
+            var namedChild = ghostsRoot.transform.Find(expectedName);
+            return namedChild != null ? namedChild.gameObject : null;
+        }
+
+        static GameObject FindExistingPlayModePreview(
+            GameObject ghostsRoot,
+            GameObject targetGrabObject,
+            HandSide handSide)
+        {
+            if (ghostsRoot == null || targetGrabObject == null)
+                return null;
+
+            var expectedName =
+                HandSideUtility.BuildGhostName(targetGrabObject.name, handSide) +
+                CapturePreviewSuffix;
             var namedChild = ghostsRoot.transform.Find(expectedName);
             return namedChild != null ? namedChild.gameObject : null;
         }
@@ -616,21 +738,37 @@ namespace VRHandPoseTool.Editor
                 || component is GhostDisplaySettings;
         }
 
-        static void AddMarker(GameObject ghostRoot, GameObject targetGrabObject, string handSideLabel)
+        static void AddMarker(
+            GameObject ghostRoot,
+            GameObject targetGrabObject,
+            string handSideLabel,
+            bool useUndo = true)
         {
             var marker = ghostRoot.GetComponent<HandGhostPreviewMarker>();
             if (marker == null)
-                marker = Undo.AddComponent<HandGhostPreviewMarker>(ghostRoot);
+                marker = useUndo
+                    ? Undo.AddComponent<HandGhostPreviewMarker>(ghostRoot)
+                    : ghostRoot.AddComponent<HandGhostPreviewMarker>();
 
             marker.Initialize(targetGrabObject, handSideLabel);
         }
 
-        static GhostDisplaySettings EnsureDisplaySettings(GameObject ghostRoot, Color defaultColor)
+        static GhostDisplaySettings EnsureDisplaySettings(
+            GameObject ghostRoot,
+            Color defaultColor,
+            bool useUndo = true,
+            bool forceVisible = false)
         {
             var settings = ghostRoot.GetComponent<GhostDisplaySettings>();
             if (settings == null)
             {
-                settings = Undo.AddComponent<GhostDisplaySettings>(ghostRoot);
+                settings = useUndo
+                    ? Undo.AddComponent<GhostDisplaySettings>(ghostRoot)
+                    : ghostRoot.AddComponent<GhostDisplaySettings>();
+                settings.Configure(true, defaultColor);
+            }
+            else if (forceVisible)
+            {
                 settings.Configure(true, defaultColor);
             }
             else
@@ -638,7 +776,8 @@ namespace VRHandPoseTool.Editor
                 settings.ApplyDisplaySettings();
             }
 
-            EditorUtility.SetDirty(settings);
+            if (useUndo)
+                EditorUtility.SetDirty(settings);
             return settings;
         }
 
@@ -675,11 +814,15 @@ namespace VRHandPoseTool.Editor
         static HandGhostSkinnedMeshUtility.RemapResult RemapGhostSkinnedMeshes(
             GameObject ghostRoot,
             Transform playbackHandRoot,
-            SkinnedMeshRenderer[] skinnedRenderers)
+            SkinnedMeshRenderer[] skinnedRenderers,
+            bool useUndo = true)
         {
-            Undo.RecordObjects(
-                skinnedRenderers.Where(renderer => renderer != null).Cast<UnityEngine.Object>().ToArray(),
-                "Remap Hand Ghost Bones");
+            if (useUndo)
+            {
+                Undo.RecordObjects(
+                    skinnedRenderers.Where(renderer => renderer != null).Cast<UnityEngine.Object>().ToArray(),
+                    "Remap Hand Ghost Bones");
+            }
 
             return HandGhostSkinnedMeshUtility.RemapSkinnedMeshRenderers(
                 playbackHandRoot,
@@ -702,12 +845,16 @@ namespace VRHandPoseTool.Editor
             GhostResult result,
             GameObject ghostRoot,
             bool destroyGhostRoot,
-            string message)
+            string message,
+            bool useUndo = true)
         {
             if (destroyGhostRoot && ghostRoot != null)
             {
                 DestroyGhostMaterials(ghostRoot);
-                Undo.DestroyObjectImmediate(ghostRoot);
+                if (useUndo)
+                    Undo.DestroyObjectImmediate(ghostRoot);
+                else
+                    UnityEngine.Object.DestroyImmediate(ghostRoot);
                 result.ghostRoot = null;
             }
 
@@ -716,6 +863,22 @@ namespace VRHandPoseTool.Editor
             result.summary = message;
             Debug.LogError("[HandGhostPreview] " + message);
             return result;
+        }
+
+        static string GetHierarchyPath(Transform transform)
+        {
+            if (transform == null)
+                return "(생성 실패)";
+
+            var names = new Stack<string>();
+            var current = transform;
+            while (current != null)
+            {
+                names.Push(current.name);
+                current = current.parent;
+            }
+
+            return string.Join("/", names);
         }
 
         static string BuildFailureMessage(string title, List<string> errors)
