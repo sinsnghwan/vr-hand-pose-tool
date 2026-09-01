@@ -30,6 +30,7 @@ namespace VRHandPoseTool.Editor
             public string scenePath;
             public string targetGlobalObjectId;
             public string targetLocatorJson;
+            public string sourceHandLocatorJson;
             public string recordAssetPath;
             public int handSide;
             public string createdAtUtc;
@@ -134,7 +135,8 @@ namespace VRHandPoseTool.Editor
         public static RegisterResult TryRegisterPending(
             GameObject targetObject,
             HandSide handSide,
-            string recordAssetPath)
+            string recordAssetPath,
+            string sourceHandLocatorJson = null)
         {
             if (targetObject == null)
                 return Failed("Target Object가 null이라 Pending Apply를 등록할 수 없습니다.");
@@ -176,12 +178,27 @@ namespace VRHandPoseTool.Editor
                     "Target의 안정적인 Scene Locator를 만들지 못했습니다. " + globalIdError);
             }
 
+            if (!string.IsNullOrWhiteSpace(sourceHandLocatorJson))
+            {
+                var sourceLocator = HandSceneObjectLocator.FromJson(sourceHandLocatorJson);
+                if (sourceLocator == null
+                    || !sourceLocator.isValid
+                    || sourceLocator.handSide != (int)handSide
+                    || sourceLocator.targetRole != (int)SceneObjectLocatorRole.SceneHandRoot
+                    || !sourceLocator.hasSkinnedMeshRenderer
+                    || !sourceLocator.skeletonValid)
+                {
+                    return Failed("Scene 손의 Edit Mode Locator가 유효하지 않아 Pending Apply를 등록할 수 없습니다.");
+                }
+            }
+
             var pending = new PendingApplyData
             {
                 applyToken = Guid.NewGuid().ToString("N"),
                 scenePath = scenePath,
                 targetGlobalObjectId = globalObjectId,
                 targetLocatorJson = targetLocatorJson,
+                sourceHandLocatorJson = sourceHandLocatorJson ?? string.Empty,
                 recordAssetPath = recordAssetPath,
                 handSide = (int)handSide,
                 createdAtUtc = DateTime.UtcNow.ToString("o"),
@@ -521,22 +538,22 @@ namespace VRHandPoseTool.Editor
             }
 
             // Window의 비직렬화 상태에 의존하지 않고 Domain Reload 뒤에도 Ghost까지 완성합니다.
-            // Resolver는 Tracking/Ghost/Runtime Clone을 배제하고 기존 Playback Hand를 우선 재사용합니다.
-            var playback = HandMode2PlaybackHandResolver.Resolve(
-                handSide,
-                assignedRoot: null,
-                mode1Root: null,
-                allowSafeSetup: true);
-            if (!playback.success || playback.handRoot == null)
+            // Scene 손 촬영은 Play 진입 전에 저장한 Edit Mode Locator로 원본 손을 복원합니다.
+            if (!TryResolveGhostSource(
+                    pending,
+                    record,
+                    handSide,
+                    out var ghostSource,
+                    out var ghostSourceMessage))
             {
-                message = "자동 적용 일부 실패: Binding/Player는 복구했지만 Ghost 원본 Playback Hand를 준비하지 못했습니다.\n" +
-                          playback.message;
+                message = "자동 적용 일부 실패: Binding/Player는 복구했지만 Ghost 원본 손을 준비하지 못했습니다.\n" +
+                          ghostSourceMessage;
                 return false;
             }
 
             var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
                 targetGameObject,
-                playback.handRoot,
+                ghostSource,
                 record,
                 HandGhostAppearanceSettings.Default,
                 handSide);
@@ -551,6 +568,70 @@ namespace VRHandPoseTool.Editor
             EditorSceneManager.MarkSceneDirty(activeScene);
 
             message = sb.ToString().TrimEnd();
+            return true;
+        }
+
+        static bool TryResolveGhostSource(
+            PendingApplyData pending,
+            HandGrabPoseRecord record,
+            HandSide handSide,
+            out Transform ghostSource,
+            out string message)
+        {
+            ghostSource = null;
+            message = null;
+
+            if (string.Equals(
+                    record.CaptureSource,
+                    HandGrabPoseCaptureService.CaptureSourceSceneHand,
+                    StringComparison.Ordinal))
+            {
+                var locator = HandSceneObjectLocator.FromJson(pending.sourceHandLocatorJson);
+                if (locator == null
+                    && HandSceneObjectLocator.TryGetStored(
+                        handSide,
+                        SceneObjectLocatorRole.SceneHandRoot,
+                        out var storedLocator))
+                {
+                    locator = storedLocator;
+                }
+
+                if (locator == null)
+                {
+                    message =
+                        "Scene 손 Locator가 없습니다. Edit Mode에서 Scene 손 Root를 다시 지정한 뒤 재촬영하세요.";
+                    return false;
+                }
+
+                var resolved = HandSceneObjectLocator.Resolve(
+                    locator,
+                    handSide,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    allowPlaybackFinderFallback: false);
+                if (!resolved.success || resolved.transform == null)
+                {
+                    message = "Scene 손 Root 복원 실패: " + resolved.message;
+                    return false;
+                }
+
+                ghostSource = resolved.transform;
+                message = resolved.message;
+                return true;
+            }
+
+            var playback = HandMode2PlaybackHandResolver.Resolve(
+                handSide,
+                assignedRoot: null,
+                mode1Root: null,
+                allowSafeSetup: true);
+            if (!playback.success || playback.handRoot == null)
+            {
+                message = playback.message;
+                return false;
+            }
+
+            ghostSource = playback.handRoot;
+            message = playback.message;
             return true;
         }
 

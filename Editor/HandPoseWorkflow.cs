@@ -209,8 +209,8 @@ namespace VRHandPoseTool.Editor
             Transform right,
             GameObject target)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
-                return Fail("Scene 손 직접 촬영은 Play Mode를 종료한 Edit Mode에서 실행하세요.");
+            if (!EditorApplication.isPlaying)
+                return Fail("Scene 손 촬영은 Play Mode에서만 가능합니다.");
             if (target == null) return Fail("Target을 선택하세요.");
 
             var sides = HandCaptureSelectionPolicy.GetSides(selection);
@@ -227,53 +227,55 @@ namespace VRHandPoseTool.Editor
                     return Fail($"{side} Scene 손 촬영 준비 실패: {string.Join(" / ", ready.blockers)}");
             }
 
-            var completed = new List<string>();
+            var newRecords = new Dictionary<HandSide, HandGrabPoseRecord>();
             foreach (var side in sides)
             {
                 var captured = HandGrabPoseCaptureService.CaptureAndSaveFromSceneHand(side, roots[side], target);
                 if (!captured.success)
                     return Fail($"{side} Scene 손 촬영 실패: {captured.message}");
-
-                var record = captured.saveResult.asset;
-                if (!HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(
-                        target,
-                        side,
-                        record,
-                        requireExactTargetMatch: true,
-                        out var applyMessage))
-                {
-                    return Fail($"{side} Scene 손 Record 적용 실패: {applyMessage}");
-                }
-
-                var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
-                    target,
-                    roots[side],
-                    record,
-                    HandGhostAppearanceSettings.Default,
-                    side);
-                if (!ghost.success)
-                    return Fail($"{side} Scene 손 Ghost 생성 실패: {ghost.message}");
-
-                completed.Add($"{HandSideUtility.GetLabel(side)} {roots[side].name}");
+                newRecords[side] = captured.saveResult.asset;
             }
 
+            foreach (var pair in newRecords) m_Records[pair.Key] = pair.Value;
             Phase = HandPoseWorkflowPhase.Completed;
             SessionSelection = selection;
             Message =
-                $"Scene 손 직접 촬영 완료: {string.Join(", ", completed)}\n" +
-                "현재 포즈 저장, Binding/Attach 적용, Ghost 생성까지 완료했습니다.";
+                $"{selection} Scene 손 Record 저장 완료. " +
+                "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.";
             return true;
         }
 
         public void FinalizeMode2(GameObject target, Transform leftPlayback, Transform rightPlayback)
+        {
+            FinalizeMode2(target, leftPlayback, rightPlayback, null, null);
+        }
+
+        public void FinalizeMode2(
+            GameObject target,
+            Transform leftPlayback,
+            Transform rightPlayback,
+            Transform leftSceneHand,
+            Transform rightSceneHand)
         {
             if (Mode != HandPoseWorkflowMode.ObjectGrabPose || target == null || m_Records.Count == 0) return;
             foreach (var pair in m_Records)
             {
                 if (!HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(target, pair.Key, pair.Value, true, out var applyMessage))
                 { Fail(applyMessage); return; }
-                var playback = pair.Key == HandSide.Left ? leftPlayback : rightPlayback;
-                if (playback == null) continue;
+                var usesSceneHand = string.Equals(
+                    pair.Value.CaptureSource,
+                    HandGrabPoseCaptureService.CaptureSourceSceneHand,
+                    StringComparison.Ordinal);
+                var playback = usesSceneHand
+                    ? pair.Key == HandSide.Left ? leftSceneHand : rightSceneHand
+                    : pair.Key == HandSide.Left ? leftPlayback : rightPlayback;
+                if (playback == null)
+                {
+                    Fail(usesSceneHand
+                        ? $"{pair.Key} Scene 손 Root를 Play 종료 후 복원하지 못했습니다."
+                        : $"{pair.Key} Playback Hand를 찾지 못했습니다.");
+                    return;
+                }
                 var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
                     target, playback, pair.Value, HandGhostAppearanceSettings.Default, pair.Key);
                 if (!ghost.success) { Fail(ghost.message); return; }

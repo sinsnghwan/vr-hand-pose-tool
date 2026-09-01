@@ -1,10 +1,17 @@
 # Changelog
 
+## 0.3.2 - 2026-09-01
+
+- `Scene 손 직접 지정`을 기존 촬영 흐름과 동일한 Play Mode 촬영 방식으로 변경
+- Play 진입 전 Scene 손 Locator를 보존하고 Play 종료 후 동일 손 모델로 Ghost 자동 생성
+- Scene 손 모드에서 불필요한 XR Tracking Visual 자동 생성을 건너뛰도록 수정
+- Unity가 거부하던 전역 Escape Shortcut 선언을 제거하고 창 포커스 입력으로 취소 기능 유지
+
 ## 0.3.1 - 2026-09-01
 
 - 물체별 잡기 자세에 `Scene 손 직접 지정` 촬영 방식을 추가
-- 다른 프로젝트에서 가져온 임의의 Skinned Hand Rig를 Edit Mode에서 손별로 지정 가능
-- 지정한 Scene 손의 현재 포즈를 Record로 저장하고 Attach·Binding·Ghost를 한 번에 생성
+- 다른 프로젝트에서 가져온 임의의 Skinned Hand Rig를 손별로 지정 가능
+- 지정한 Scene 손의 현재 포즈를 Record로 저장하고 Attach·Binding·Ghost 생성 가능
 - XR Tracking Hand와 패키지 생성 Playback Hand 없이도 Scene 손 Ghost 제작 가능
 
 ## 0.3.0 - 2026-08-07

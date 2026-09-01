@@ -64,84 +64,89 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void SceneHandReadiness_AcceptsImportedSkinnedRig_InEditMode()
+        public void SceneHandSetupReadiness_AcceptsImportedSkinnedRig_BeforePlayMode()
         {
             var target = CreateGameObject("SceneHandReadinessTarget");
             target.AddComponent<XRGrabInteractable>();
             var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
 
-            var readiness = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(
+            var setupReadiness = HandGrabPoseCaptureService.EvaluateSceneHandSetupReadiness(
+                HandSide.Right,
+                right.transform,
+                target);
+            var captureReadiness = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(
                 HandSide.Right,
                 right.transform,
                 target);
 
-            Assert.IsTrue(readiness.canCapture, string.Join(" / ", readiness.blockers));
-            Assert.AreSame(right.transform, readiness.playbackHandRoot);
-            Assert.AreEqual(HandSkeletonCatalog.RequiredBoneCount, readiness.boneCount);
+            Assert.IsTrue(setupReadiness.canCapture, string.Join(" / ", setupReadiness.blockers));
+            Assert.AreSame(right.transform, setupReadiness.playbackHandRoot);
+            Assert.AreEqual(HandSkeletonCatalog.RequiredBoneCount, setupReadiness.boneCount);
+            Assert.IsFalse(captureReadiness.canCapture);
+            CollectionAssert.Contains(captureReadiness.blockers, "Play Mode가 아닙니다.");
         }
 
         [Test]
-        public void SceneHandWorkflow_CapturesPoseAndCreatesGhost_InEditMode()
+        public void SceneHandLocator_RestoresImportedHandForPostPlayGhost()
         {
-            const string targetName = "SceneHandWorkflowTarget";
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+            Assert.IsTrue(
+                HandSceneObjectLocator.CaptureAndStore(
+                    right.transform,
+                    HandSide.Right,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    out var locator,
+                    out var captureError),
+                captureError);
+
+            var restored = HandSceneObjectLocator.Resolve(
+                HandSceneObjectLocator.FromJson(HandSceneObjectLocator.ToJson(locator)),
+                HandSide.Right,
+                SceneObjectLocatorRole.SceneHandRoot,
+                allowPlaybackFinderFallback: false);
+
+            Assert.IsTrue(restored.success, restored.message);
+            Assert.AreSame(right.transform, restored.transform);
+        }
+
+        [Test]
+        public void SceneHandGhost_CreatesFromRestoredImportedHandAndCapturedRecord()
+        {
+            const string targetName = "SceneHandPostPlayGhostTarget";
             var target = CreateGameObject(targetName);
             target.AddComponent<XRGrabInteractable>();
             var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
             right.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh.bounds =
                 new Bounds(Vector3.zero, Vector3.one * 0.1f);
-            right.transform.SetPositionAndRotation(
-                new Vector3(0.2f, 0.1f, -0.05f),
-                Quaternion.Euler(10f, 20f, 30f));
+            var record = CreateRecord(
+                target,
+                HandSide.Right,
+                includeTargetIdentity: true,
+                captureSource: HandGrabPoseCaptureService.CaptureSourceSceneHand);
 
-            var workflow = new HandPoseWorkflow();
-            workflow.SetMode(HandPoseWorkflowMode.ObjectGrabPose);
-
-            HandGrabPoseRecord savedRecord = null;
             try
             {
-                var success = workflow.Capture(
-                    HandCaptureSelection.Right,
-                    leftTracking: null,
-                    rightTracking: null,
-                    target: target,
-                    leftPlayback: null,
-                    rightPlayback: null,
-                    leftGripAction: null,
-                    rightGripAction: null,
-                    objectGrabCaptureSource: HandObjectGrabCaptureSource.SceneHands,
-                    leftSceneHand: null,
-                    rightSceneHand: right.transform);
+                Assert.IsTrue(
+                    HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(
+                        target,
+                        HandSide.Right,
+                        record,
+                        requireExactTargetMatch: true,
+                        out var applyMessage),
+                    applyMessage);
 
-                Assert.IsTrue(success, workflow.Message);
-                Assert.AreEqual(HandPoseWorkflowPhase.Completed, workflow.Phase);
+                var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
+                    target,
+                    right.transform,
+                    record,
+                    HandGhostAppearanceSettings.Default,
+                    HandSide.Right);
 
-                var binding = target.GetComponent<HandGrabPoseBinding>();
-                Assert.IsNotNull(binding);
-                savedRecord = binding.RightRecord;
-                Assert.IsNotNull(savedRecord);
-                Assert.AreEqual(
-                    HandGrabPoseCaptureService.CaptureSourceSceneHand,
-                    savedRecord.CaptureSource);
-
-                var marker = target.GetComponentInChildren<HandGhostPreviewMarker>(true);
-                Assert.IsNotNull(marker, "지정한 Scene 손으로 생성한 Ghost가 Target 아래에 있어야 합니다.");
+                Assert.IsTrue(ghost.success, ghost.message);
+                Assert.IsNotNull(target.GetComponentInChildren<HandGhostPreviewMarker>(true));
             }
             finally
             {
-                if (savedRecord != null)
-                {
-                    var recordPath = AssetDatabase.GetAssetPath(savedRecord);
-                    if (!string.IsNullOrEmpty(recordPath))
-                        AssetDatabase.DeleteAsset(recordPath);
-                }
-                else
-                {
-                    var defaultRecordPath =
-                        $"{HandGrabPoseRecordFactory.OutputFolder}/{targetName}_Right_GrabPose.asset";
-                    if (AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(defaultRecordPath) != null)
-                        AssetDatabase.DeleteAsset(defaultRecordPath);
-                }
-
                 var ghostPrefabPath = HandGhostPreviewService.GetGhostPrefabPath(
                     targetName,
                     HandSide.Right);
@@ -149,6 +154,32 @@ namespace VRHandPoseTool.Editor.Tests
                     AssetDatabase.DeleteAsset(ghostPrefabPath);
                 AssetDatabase.Refresh();
             }
+        }
+
+        [Test]
+        public void SceneHandWorkflow_DoesNotCaptureOutsidePlayMode()
+        {
+            var target = CreateGameObject("SceneHandWorkflowTarget");
+            target.AddComponent<XRGrabInteractable>();
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+            var workflow = new HandPoseWorkflow();
+            workflow.SetMode(HandPoseWorkflowMode.ObjectGrabPose);
+
+            var success = workflow.Capture(
+                HandCaptureSelection.Right,
+                leftTracking: null,
+                rightTracking: null,
+                target: target,
+                leftPlayback: null,
+                rightPlayback: null,
+                leftGripAction: null,
+                rightGripAction: null,
+                objectGrabCaptureSource: HandObjectGrabCaptureSource.SceneHands,
+                leftSceneHand: null,
+                rightSceneHand: right.transform);
+
+            Assert.IsFalse(success);
+            StringAssert.Contains("Play Mode", workflow.Message);
         }
 
         [Test]
@@ -835,7 +866,8 @@ namespace VRHandPoseTool.Editor.Tests
         HandGrabPoseRecord CreateRecord(
             GameObject target,
             HandSide handSide,
-            bool includeTargetIdentity)
+            bool includeTargetIdentity,
+            string captureSource = null)
         {
             HandGrabPoseRecordMatcher.TryBuildTargetIdentity(
                 target,
@@ -860,6 +892,7 @@ namespace VRHandPoseTool.Editor.Tests
                 recordId = Guid.NewGuid().ToString("N"),
                 poseName = target.name + handSide,
                 handSide = handSide,
+                captureSource = captureSource,
                 capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 targetObjectName = target.name,
                 targetScenePath = includeTargetIdentity ? identity.scenePath : string.Empty,

@@ -27,6 +27,7 @@ namespace VRHandPoseTool.Editor
             public GameObject pendingApplyTarget;
             public HandSide pendingApplyHandSide;
             public bool registerPendingApply;
+            public string pendingGhostSourceLocatorJson;
         }
 
         public static string BuildDefaultFileName(string targetObjectName, HandSide handSide)
@@ -158,7 +159,8 @@ namespace VRHandPoseTool.Editor
                     var pendingResult = HandGrabPosePendingApplyBridge.TryRegisterPending(
                         options.Value.pendingApplyTarget,
                         options.Value.pendingApplyHandSide,
-                        assetPath);
+                        assetPath,
+                        options.Value.pendingGhostSourceLocatorJson);
 
                     saveResult.pendingApplyRegistered = pendingResult.success;
                     saveResult.pendingApplyMessage = pendingResult.message;

@@ -19,6 +19,8 @@ namespace VRHandPoseTool.Editor
         [SerializeField] Transform m_RightPlayback;
         [SerializeField] Transform m_LeftSceneHand;
         [SerializeField] Transform m_RightSceneHand;
+        [SerializeField] string m_LeftSceneHandLocatorJson;
+        [SerializeField] string m_RightSceneHandLocatorJson;
         [SerializeField] GameObject m_Target;
         [SerializeField] HandObjectGrabCaptureSource m_ObjectGrabCaptureSource;
         [SerializeField] InputActionReference m_LeftGripAction;
@@ -44,6 +46,7 @@ namespace VRHandPoseTool.Editor
         string m_ReadOnlyEnvironmentStatus;
         string m_ApprovedSetupStatus;
         string m_PlaybackSetupStatus;
+        string m_SceneHandSourceStatus;
 
         [MenuItem(MenuPath)]
         public static void ShowWindow()
@@ -118,6 +121,18 @@ namespace VRHandPoseTool.Editor
 
         void OnPlayModeChanged(PlayModeStateChange state)
         {
+            if (state == PlayModeStateChange.ExitingEditMode
+                && m_Mode == HandPoseWorkflowMode.ObjectGrabPose
+                && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+            {
+                CacheSceneHandLocatorsForPlay(preserveExistingOnFailure: true);
+            }
+            if (state == PlayModeStateChange.EnteredPlayMode
+                && m_Mode == HandPoseWorkflowMode.ObjectGrabPose
+                && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+            {
+                RestoreSceneHandReferencesFromLocators();
+            }
             if (state == PlayModeStateChange.ExitingPlayMode)
             {
                 CancelScheduled("Play Mode가 종료되어 예약 촬영을 취소했습니다.");
@@ -126,7 +141,14 @@ namespace VRHandPoseTool.Editor
             if (state == PlayModeStateChange.EnteredEditMode)
                 EditorApplication.delayCall += () =>
                 {
-                    m_Workflow?.FinalizeMode2(m_Target, m_LeftPlayback, m_RightPlayback);
+                    if (m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+                        RestoreSceneHandReferencesFromLocators();
+                    m_Workflow?.FinalizeMode2(
+                        m_Target,
+                        m_LeftPlayback,
+                        m_RightPlayback,
+                        m_LeftSceneHand,
+                        m_RightSceneHand);
                     RefreshPreflight();
                 };
             Repaint();
@@ -134,7 +156,9 @@ namespace VRHandPoseTool.Editor
 
         void Tick()
         {
-            if (EditorApplication.isPlaying && EditorApplication.timeSinceStartup >= m_NextAutoResolve)
+            if (EditorApplication.isPlaying
+                && m_ObjectGrabCaptureSource != HandObjectGrabCaptureSource.SceneHands
+                && EditorApplication.timeSinceStartup >= m_NextAutoResolve)
             {
                 m_NextAutoResolve = EditorApplication.timeSinceStartup + 1d;
                 EnsureVisualSession();
@@ -285,16 +309,20 @@ namespace VRHandPoseTool.Editor
         void DrawObjectGrabCaptureSource()
         {
             EditorGUI.BeginChangeCheck();
-            var source = (HandObjectGrabCaptureSource)EditorGUILayout.Popup(
-                "촬영 손 종류",
-                (int)m_ObjectGrabCaptureSource,
-                new[] { "XR 추적 손", "Scene 손 직접 지정" });
+            HandObjectGrabCaptureSource source;
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                source = (HandObjectGrabCaptureSource)EditorGUILayout.Popup(
+                    "촬영 손 종류",
+                    (int)m_ObjectGrabCaptureSource,
+                    new[] { "XR 추적 손", "Scene 손 직접 지정" });
+            }
             if (EditorGUI.EndChangeCheck())
             {
                 CancelScheduled("촬영 손 종류가 변경되어 예약 촬영을 취소했습니다.");
                 m_ObjectGrabCaptureSource = source;
                 m_Workflow.Reset(source == HandObjectGrabCaptureSource.SceneHands
-                    ? "Scene 손을 지정하고 현재 포즈를 촬영하세요."
+                    ? "Scene 손을 지정하고 Play Mode에서 잡기 포즈를 만든 뒤 촬영하세요."
                     : "Play Mode에서 XR 추적 손으로 잡기 Pose를 만든 뒤 촬영하세요.");
             }
 
@@ -307,24 +335,35 @@ namespace VRHandPoseTool.Editor
             }
 
             EditorGUILayout.HelpBox(
-                "다른 프로젝트에서 가져온 손을 현재 Scene에 배치하고 물체를 잡는 자세로 만든 뒤, " +
-                "손 모델의 최상위 Root를 지정하세요. Play Mode는 실행하지 않습니다.",
+                "다른 프로젝트에서 가져온 손을 현재 Scene에 배치하고 최상위 Root를 지정하세요. " +
+                "그다음 Play Mode에서 기존 방식대로 손 모양과 위치를 조정하고 촬영합니다. " +
+                "Play Mode를 종료하면 Ghost가 Scene에 남습니다.",
                 MessageType.Info);
 
             EditorGUI.BeginChangeCheck();
-            var left = (Transform)EditorGUILayout.ObjectField(
-                "왼손 Scene Root", m_LeftSceneHand, typeof(Transform), true);
-            var right = (Transform)EditorGUILayout.ObjectField(
-                "오른손 Scene Root", m_RightSceneHand, typeof(Transform), true);
+            Transform left;
+            Transform right;
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                left = (Transform)EditorGUILayout.ObjectField(
+                    "왼손 Scene Root", m_LeftSceneHand, typeof(Transform), true);
+                right = (Transform)EditorGUILayout.ObjectField(
+                    "오른손 Scene Root", m_RightSceneHand, typeof(Transform), true);
+            }
             if (EditorGUI.EndChangeCheck())
             {
                 m_LeftSceneHand = left;
                 m_RightSceneHand = right;
-                m_Workflow.Reset("지정한 Scene 손의 현재 포즈를 촬영할 준비가 되었습니다.");
+                CacheSceneHandLocatorsForPlay();
+                m_Workflow.Reset("Scene 손 지정 완료. Play Mode에서 자세를 만든 뒤 촬영하세요.");
             }
 
             DrawSceneHandReadiness("왼손", HandSide.Left, m_LeftSceneHand);
             DrawSceneHandReadiness("오른손", HandSide.Right, m_RightSceneHand);
+            if (!string.IsNullOrWhiteSpace(m_SceneHandSourceStatus))
+                EditorGUILayout.HelpBox(
+                    m_SceneHandSourceStatus,
+                    m_SceneHandSourceStatus.Contains("실패") ? MessageType.Error : MessageType.Info);
         }
 
         void DrawSceneHandReadiness(string label, HandSide handSide, Transform handRoot)
@@ -332,15 +371,138 @@ namespace VRHandPoseTool.Editor
             if (handRoot == null)
                 return;
 
-            var readiness = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(
-                handSide,
-                handRoot,
-                m_Target);
+            var readiness = EditorApplication.isPlaying
+                ? HandGrabPoseCaptureService.EvaluateSceneHandReadiness(handSide, handRoot, m_Target)
+                : HandGrabPoseCaptureService.EvaluateSceneHandSetupReadiness(handSide, handRoot, m_Target);
             EditorGUILayout.LabelField(
                 readiness.canCapture
-                    ? $"{label}: 촬영 가능 · {readiness.boneCount}개 bone · {handRoot.name}"
+                    ? EditorApplication.isPlaying
+                        ? $"{label}: 촬영 가능 · {readiness.boneCount}개 bone · {handRoot.name}"
+                        : $"{label}: 설정 완료 · Play Mode 시작 가능 · {readiness.boneCount}개 bone · {handRoot.name}"
                     : $"{label}: 확인 필요 · {string.Join(" / ", readiness.blockers)}",
                 EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void CacheSceneHandLocatorsForPlay(bool preserveExistingOnFailure = false)
+        {
+            var leftMessage = CacheSceneHandLocator(
+                HandSide.Left,
+                m_LeftSceneHand,
+                ref m_LeftSceneHandLocatorJson,
+                preserveExistingOnFailure);
+            var rightMessage = CacheSceneHandLocator(
+                HandSide.Right,
+                m_RightSceneHand,
+                ref m_RightSceneHandLocatorJson,
+                preserveExistingOnFailure);
+
+            m_SceneHandSourceStatus = string.Join(
+                "\n",
+                new[] { leftMessage, rightMessage }.Where(message => !string.IsNullOrWhiteSpace(message)));
+        }
+
+        static string CacheSceneHandLocator(
+            HandSide handSide,
+            Transform handRoot,
+            ref string locatorJson,
+            bool preserveExistingOnFailure)
+        {
+            if (handRoot == null)
+            {
+                locatorJson = string.Empty;
+                HandSceneObjectLocator.ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
+                return null;
+            }
+
+            if (!HandSceneObjectLocator.TryCapture(
+                    handRoot,
+                    handSide,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    out var locator,
+                    out var errorMessage))
+            {
+                if (preserveExistingOnFailure
+                    && HandSceneObjectLocator.FromJson(locatorJson) != null
+                    && HandSceneObjectLocator.TryGetStored(
+                        handSide,
+                        SceneObjectLocatorRole.SceneHandRoot,
+                        out _))
+                {
+                    return $"{HandSideUtility.GetLabel(handSide)} Scene 손은 기존 저장 정보를 사용합니다.";
+                }
+
+                locatorJson = string.Empty;
+                HandSceneObjectLocator.ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
+                return $"{HandSideUtility.GetLabel(handSide)} Scene 손 저장 실패: {errorMessage}";
+            }
+
+            if (!locator.skeletonValid || !locator.hasSkinnedMeshRenderer)
+            {
+                if (preserveExistingOnFailure
+                    && HandSceneObjectLocator.FromJson(locatorJson) != null
+                    && HandSceneObjectLocator.TryGetStored(
+                        handSide,
+                        SceneObjectLocatorRole.SceneHandRoot,
+                        out _))
+                {
+                    return $"{HandSideUtility.GetLabel(handSide)} Scene 손은 기존 저장 정보를 사용합니다.";
+                }
+
+                locatorJson = string.Empty;
+                HandSceneObjectLocator.ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
+                return $"{HandSideUtility.GetLabel(handSide)} Scene 손 저장 실패: 유효한 Skinned Hand Rig가 아닙니다.";
+            }
+
+            HandSceneObjectLocator.Store(handSide, SceneObjectLocatorRole.SceneHandRoot, locator);
+            locatorJson = HandSceneObjectLocator.ToJson(locator);
+            return $"{HandSideUtility.GetLabel(handSide)} Scene 손 준비 완료: {handRoot.name}";
+        }
+
+        void RestoreSceneHandReferencesFromLocators()
+        {
+            var leftMessage = RestoreSceneHandReference(
+                HandSide.Left,
+                m_LeftSceneHandLocatorJson,
+                ref m_LeftSceneHand);
+            var rightMessage = RestoreSceneHandReference(
+                HandSide.Right,
+                m_RightSceneHandLocatorJson,
+                ref m_RightSceneHand);
+
+            m_SceneHandSourceStatus = string.Join(
+                "\n",
+                new[] { leftMessage, rightMessage }.Where(message => !string.IsNullOrWhiteSpace(message)));
+        }
+
+        static string RestoreSceneHandReference(
+            HandSide handSide,
+            string locatorJson,
+            ref Transform handRoot)
+        {
+            var locator = HandSceneObjectLocator.FromJson(locatorJson);
+            if (locator == null
+                && !HandSceneObjectLocator.TryGetStored(
+                    handSide,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    out locator))
+            {
+                handRoot = null;
+                return null;
+            }
+
+            var resolved = HandSceneObjectLocator.Resolve(
+                locator,
+                handSide,
+                SceneObjectLocatorRole.SceneHandRoot,
+                allowPlaybackFinderFallback: false);
+            if (!resolved.success || resolved.transform == null)
+            {
+                handRoot = null;
+                return $"{HandSideUtility.GetLabel(handSide)} Scene 손 복원 실패: {resolved.message}";
+            }
+
+            handRoot = resolved.transform;
+            return $"{HandSideUtility.GetLabel(handSide)} Scene 손 연결됨: {handRoot.name}";
         }
 
         void SetTarget(GameObject target)
@@ -369,7 +531,8 @@ namespace VRHandPoseTool.Editor
                 && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
             {
                 EditorGUILayout.LabelField(
-                    "Scene 손 직접 촬영은 XR Hands 촬영 환경이나 Playback Hand 자동 설정이 필요하지 않습니다.",
+                    "Scene 손은 XR Hands 설정 없이 Play Mode에서 직접 자세를 만든 뒤 촬영합니다. " +
+                    "촬영 후 Play Mode를 종료하면 Ghost가 자동 적용됩니다.",
                     EditorStyles.wordWrappedMiniLabel);
                 return;
             }
@@ -423,6 +586,10 @@ namespace VRHandPoseTool.Editor
 
         void DrawAdvanced()
         {
+            if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose
+                && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+                return;
+
             m_Advanced = EditorGUILayout.Foldout(m_Advanced, "고급 설정", true);
             if (!m_Advanced) return;
             using (new EditorGUI.IndentLevelScope())
@@ -555,7 +722,10 @@ namespace VRHandPoseTool.Editor
 
         void EnsureVisualSession()
         {
-            if (!EditorApplication.isPlaying || m_VisualSession != null) return;
+            if (!EditorApplication.isPlaying
+                || m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                || m_VisualSession != null)
+                return;
             try
             {
                 m_VisualSession = new HandCaptureVisualSession();

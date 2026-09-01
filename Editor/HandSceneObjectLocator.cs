@@ -16,6 +16,7 @@ namespace VRHandPoseTool.Editor
         PlaybackHandRoot = 0,
         VisualOffset = 1,
         GrabTarget = 2,
+        SceneHandRoot = 3,
     }
 
     /// <summary>
@@ -79,7 +80,9 @@ namespace VRHandPoseTool.Editor
             data = null;
             errorMessage = null;
 
-            if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+            if (Application.isPlaying
+                || (EditorApplication.isPlayingOrWillChangePlaymode
+                    && role != SceneObjectLocatorRole.SceneHandRoot))
             {
                 errorMessage = "Locator는 Edit Mode에서만 캡처할 수 있습니다.";
                 return false;
@@ -133,6 +136,12 @@ namespace VRHandPoseTool.Editor
             {
                 var validation = HandSkeletonCatalog.Validate(target, handSide);
                 skeletonValid = validation.isValid;
+                hasSmr = target.GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
+            }
+            else if (role == SceneObjectLocatorRole.SceneHandRoot)
+            {
+                var rig = HandSkinnedRigPoseCapture.Capture(target);
+                skeletonValid = rig.success;
                 hasSmr = target.GetComponentInChildren<SkinnedMeshRenderer>(true) != null;
             }
             else if (role == SceneObjectLocatorRole.VisualOffset)
@@ -222,6 +231,7 @@ namespace VRHandPoseTool.Editor
             ClearStored(handSide, SceneObjectLocatorRole.PlaybackHandRoot);
             ClearStored(handSide, SceneObjectLocatorRole.VisualOffset);
             ClearStored(handSide, SceneObjectLocatorRole.GrabTarget);
+            ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
         }
 
         public static ResolveResult Resolve(
@@ -400,6 +410,21 @@ namespace VRHandPoseTool.Editor
                     && HandSideUtility.ContainsOppositeHandBonePrefix(resolved.name, expectedHandSide))
                 {
                     errorMessage = "반대 손 Root로 보입니다.";
+                    return false;
+                }
+            }
+            else if (expectedRole == SceneObjectLocatorRole.SceneHandRoot)
+            {
+                var rig = HandSkinnedRigPoseCapture.Capture(resolved);
+                if (!rig.success)
+                {
+                    errorMessage = "Scene 손 Skinned Rig 검증 실패: " + rig.message;
+                    return false;
+                }
+
+                if (resolved.GetComponentInChildren<SkinnedMeshRenderer>(true) == null)
+                {
+                    errorMessage = "SkinnedMeshRenderer가 없습니다.";
                     return false;
                 }
             }

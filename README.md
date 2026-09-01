@@ -76,7 +76,8 @@ Controller 설정(Animator, Grip Driver, IAM)과 Visual Offset은 툴의 **Edit 
   - 내부 Record·Attach·Binding은 런타임 정확성을 위해 손별로 분리 저장됩니다.
 - 다른 프로젝트에서 가져온 손을 사용하려면 `촬영 손 종류`를 `Scene 손 직접 지정`으로 바꿉니다.
   - 현재 Scene에 배치된 Skinned Hand Rig의 최상위 Root를 왼손 또는 오른손 슬롯에 지정합니다.
-  - Edit Mode에서 물체를 잡는 자세를 만든 뒤 해당 손의 `촬영`을 누르면 Record·Attach·Binding·Ghost가 즉시 생성됩니다.
+  - 기존 촬영 방식과 동일하게 Play Mode에서 손 모양과 위치를 조정한 뒤 해당 손의 `촬영`을 누릅니다.
+  - Play Mode를 종료하면 Record를 기준으로 Attach·Binding·Ghost가 Scene에 자동 적용되어 남습니다.
   - 이 방식은 XR Hand Tracking이나 패키지가 생성한 Playback Hand를 요구하지 않습니다.
 
 ## 현재 미지원

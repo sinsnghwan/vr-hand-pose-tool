@@ -29,10 +29,11 @@
 ### 다른 프로젝트에서 가져온 Scene 손 사용
 
 1. 사용할 손 Prefab과 Mesh·Material·Rig 의존 파일을 현재 프로젝트로 가져옵니다.
-2. 손을 현재 Scene에 배치하고 물체를 잡는 자세로 만듭니다.
+2. 손을 현재 Scene에 배치합니다.
 3. `촬영 손 종류`에서 `Scene 손 직접 지정`을 선택합니다.
 4. `왼손 Scene Root` 또는 `오른손 Scene Root`에 손 모델의 최상위 Root를 지정합니다.
-5. Play Mode를 실행하지 않은 상태에서 해당 손의 `촬영`을 누릅니다.
-6. 현재 손 포즈 Record, Attach, Binding과 같은 손 모델의 Ghost가 즉시 생성됩니다.
+5. Play Mode를 실행하고 기존 방식대로 손 모양과 위치를 조정해 물체를 잡는 자세를 만듭니다.
+6. 해당 손의 `촬영`을 눌러 현재 포즈를 Record로 저장합니다.
+7. Play Mode를 종료하면 Attach, Binding과 같은 손 모델의 Ghost가 Scene에 자동 적용됩니다.
 
 손 Root 아래에는 `SkinnedMeshRenderer`가 있어야 하며, Renderer가 사용하는 모든 bone은 지정한 Root 아래에 있어야 합니다.
