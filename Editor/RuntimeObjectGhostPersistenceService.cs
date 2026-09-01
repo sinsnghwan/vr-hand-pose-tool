@@ -77,6 +77,11 @@ namespace VRHandPoseTool.Editor
                 foreach (var renderer in renderers)
                     ObjectGhostMaterialUtility.Apply(renderer, material);
 
+                var displaySettings = preparedGhost.GetComponent<GhostDisplaySettings>();
+                if (displaySettings == null)
+                    displaySettings = preparedGhost.AddComponent<GhostDisplaySettings>();
+                displaySettings.Configure(true, appearance.rimColor);
+
                 // 배치 정보는 Pending 데이터에 별도로 보관합니다. Prefab Root는 identity로 저장해
                 // 다른 부모 Scale 아래에서도 캡처 당시 world scale을 정확히 복원할 수 있게 합니다.
                 preparedGhost.transform.SetParent(null, true);
@@ -158,6 +163,19 @@ namespace VRHandPoseTool.Editor
                 ghost.transform.localRotation = NormalizeOrIdentity(anchorLocalRotation);
                 SetWorldScale(ghost.transform, worldScale);
                 ghost.SetActive(true);
+
+                var displaySettings = ghost.GetComponent<GhostDisplaySettings>();
+                if (displaySettings == null)
+                {
+                    displaySettings = Undo.AddComponent<GhostDisplaySettings>(ghost);
+                    displaySettings.Configure(
+                        true,
+                        HandGhostAppearanceSettings.Default.rimColor);
+                }
+                else
+                {
+                    displaySettings.ApplyDisplaySettings();
+                }
 
                 EditorSceneManager.MarkSceneDirty(persistentAnchor.scene);
                 SceneView.RepaintAll();

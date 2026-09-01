@@ -144,6 +144,7 @@ namespace VRHandPoseTool.Editor.Tests
 
                 Assert.IsTrue(ghost.success, ghost.message);
                 Assert.IsNotNull(target.GetComponentInChildren<HandGhostPreviewMarker>(true));
+                Assert.IsNotNull(target.GetComponentInChildren<GhostDisplaySettings>(true));
             }
             finally
             {

@@ -85,7 +85,7 @@ namespace VRHandPoseTool.Editor
                     mode == HandPoseWorkflowMode.BasicOpenGrip
                         ? $"완료 · {SelectionLabel(selection)} Open/Grip 애니메이션이 완성되었습니다."
                         : EditorApplication.isPlaying
-                            ? $"촬영 완료 · {SelectionLabel(selection)} 자세를 저장했습니다. Play Mode를 종료하면 Ghost를 적용합니다."
+                            ? $"촬영 완료 · {SelectionLabel(selection)} 자세를 저장했습니다. 현재 Play 중에는 Ghost가 아직 생성되지 않는 것이 정상입니다. Play Mode를 종료하면 자동 적용합니다."
                         : $"완료 · {SelectionLabel(selection)} 잡기 자세와 고스트가 적용되었습니다.",
                     MessageType.Info);
 

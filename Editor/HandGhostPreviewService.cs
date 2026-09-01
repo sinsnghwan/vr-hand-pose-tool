@@ -214,6 +214,8 @@ namespace VRHandPoseTool.Editor
                 HandGhostMaterialUtility.UpdateGhostAppearance(renderers, appearance);
             }
 
+            EnsureDisplaySettings(ghostRoot, appearance.rimColor);
+
             var validation = ValidateGhostSkinning(playbackHandRoot, ghostRoot.transform);
             result.originalTransformReferenceCount = validation.originalTransformReferenceCount;
             result.scaleReport = validation.scaleReport;
@@ -351,6 +353,8 @@ namespace VRHandPoseTool.Editor
                 Undo.RecordObject(ghostRoot.transform, "Update Hand Ghost");
                 HandGhostMaterialUtility.UpdateGhostAppearance(renderers, appearance);
             }
+
+            EnsureDisplaySettings(ghostRoot, appearance.rimColor);
 
             var validation = ValidateGhostSkinning(playbackHandRoot, ghostRoot.transform);
             result.originalTransformReferenceCount = validation.originalTransformReferenceCount;
@@ -608,7 +612,8 @@ namespace VRHandPoseTool.Editor
             return component is Transform
                 || component is Renderer
                 || component is MeshFilter
-                || component is HandGhostPreviewMarker;
+                || component is HandGhostPreviewMarker
+                || component is GhostDisplaySettings;
         }
 
         static void AddMarker(GameObject ghostRoot, GameObject targetGrabObject, string handSideLabel)
@@ -618,6 +623,23 @@ namespace VRHandPoseTool.Editor
                 marker = Undo.AddComponent<HandGhostPreviewMarker>(ghostRoot);
 
             marker.Initialize(targetGrabObject, handSideLabel);
+        }
+
+        static GhostDisplaySettings EnsureDisplaySettings(GameObject ghostRoot, Color defaultColor)
+        {
+            var settings = ghostRoot.GetComponent<GhostDisplaySettings>();
+            if (settings == null)
+            {
+                settings = Undo.AddComponent<GhostDisplaySettings>(ghostRoot);
+                settings.Configure(true, defaultColor);
+            }
+            else
+            {
+                settings.ApplyDisplaySettings();
+            }
+
+            EditorUtility.SetDirty(settings);
+            return settings;
         }
 
         static void PositionGhostAtAttach(Transform ghostRoot, Transform attachTransform)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5 - 2026-09-01
+
+- 생성되는 손 Ghost와 Object Ghost에 `Ghost Display Settings`를 자동 추가합니다.
+- Inspector의 `고스트 표시` 체크로 GameObject를 지우지 않고 Renderer만 계속 표시하거나 숨길 수 있습니다.
+- `고스트 색상`에서 각 Ghost의 Fresnel 색상을 개별 선택할 수 있습니다.
+
 ## 0.3.4 - 2026-09-01
 
 - Play Mode에서도 촬영 손 종류, Ghost 저장 부모, 왼손/오른손 Scene Root를 변경할 수 있도록 촬영 창의 잠금을 제거했습니다.

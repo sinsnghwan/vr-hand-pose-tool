@@ -52,6 +52,7 @@ namespace VRHandPoseTool.Editor.Tests
             clone.AddComponent<FixedJoint>();
             clone.AddComponent<ObjectGhostRigidbodyDependencyFixture>();
             clone.AddComponent<ObjectGhostRigidbodyDependencyFixture>();
+            clone.AddComponent<GhostDisplaySettings>();
 
             var removed = ObjectGhostPreviewService.StripNonVisualComponents(clone);
 
@@ -60,6 +61,7 @@ namespace VRHandPoseTool.Editor.Tests
             Assert.IsNull(clone.GetComponent<Collider>());
             Assert.IsNull(clone.GetComponent<Joint>());
             Assert.AreEqual(0, clone.GetComponents<ObjectGhostRigidbodyDependencyFixture>().Length);
+            Assert.IsNotNull(clone.GetComponent<GhostDisplaySettings>());
             Assert.IsNotNull(clone.GetComponent<MeshFilter>());
             Assert.IsNotNull(clone.GetComponent<MeshRenderer>());
 
@@ -95,12 +97,46 @@ namespace VRHandPoseTool.Editor.Tests
             Assert.AreEqual(
                 HandGhostMaterialUtility.GhostFresnelShaderName,
                 result.ghost.GetComponent<Renderer>().sharedMaterial.shader.name);
+            Assert.IsNotNull(result.ghost.GetComponent<GhostDisplaySettings>());
             Assert.AreEqual(2, source.GetComponents<ObjectGhostRigidbodyDependencyFixture>().Length);
             Assert.IsNotNull(source.GetComponent<Rigidbody>());
 
             Object.DestroyImmediate(source.GetComponent<MeshFilter>().sharedMesh);
             Object.DestroyImmediate(source);
             Object.DestroyImmediate(result.ghost.transform.parent.gameObject);
+        }
+
+        [Test]
+        public void GhostDisplaySettings_TogglesOwnedRenderersAndOverridesColor()
+        {
+            var objectGhost = CreateVisualObject("Object Ghost");
+            var objectSettings = objectGhost.AddComponent<GhostDisplaySettings>();
+            var handGhost = CreateVisualObject("Hand Ghost");
+            handGhost.transform.SetParent(objectGhost.transform, false);
+            var handSettings = handGhost.AddComponent<GhostDisplaySettings>();
+
+            var objectRenderer = objectGhost.GetComponent<Renderer>();
+            var handRenderer = handGhost.GetComponent<Renderer>();
+            var expectedColor = new Color(1f, 0.2f, 0.4f, 1f);
+
+            handSettings.Configure(true, Color.cyan);
+            objectSettings.Configure(false, expectedColor);
+
+            Assert.IsFalse(objectRenderer.enabled);
+            Assert.IsTrue(handRenderer.enabled, "부모 Object Ghost 설정이 자식 Hand Ghost까지 숨기면 안 됩니다.");
+
+            objectSettings.Configure(true, expectedColor);
+            Assert.IsTrue(objectRenderer.enabled);
+
+            var block = new MaterialPropertyBlock();
+            objectRenderer.GetPropertyBlock(block);
+            Assert.That(
+                Vector4.Distance(expectedColor, block.GetColor("_RimColor")),
+                Is.LessThan(0.0001f));
+
+            Object.DestroyImmediate(objectGhost.GetComponent<MeshFilter>().sharedMesh);
+            Object.DestroyImmediate(handGhost.GetComponent<MeshFilter>().sharedMesh);
+            Object.DestroyImmediate(objectGhost);
         }
 
         [Test]
@@ -138,6 +174,7 @@ namespace VRHandPoseTool.Editor.Tests
 
                 Assert.IsTrue(first.success, first.message);
                 Assert.IsNotNull(first.ghost);
+                Assert.IsNotNull(first.ghost.GetComponent<GhostDisplaySettings>());
                 Assert.AreSame(anchor.transform, first.ghost.transform.parent.parent);
                 Assert.AreEqual(ObjectGhostPreviewService.GhostRootName, first.ghost.transform.parent.name);
                 Assert.That(Vector3.Distance(localPosition, first.ghost.transform.localPosition), Is.LessThan(0.0001f));
