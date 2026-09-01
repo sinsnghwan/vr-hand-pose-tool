@@ -206,9 +206,13 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
-            var sourceValidation = HandMode2PlaybackHandResolver.ValidateManualRoot(
-                playbackHandRoot,
-                handSide);
+            var sourceValidation = playModePreview
+                ? HandMode2PlaybackHandResolver.ValidateRuntimePreviewRoot(
+                    playbackHandRoot,
+                    handSide)
+                : HandMode2PlaybackHandResolver.ValidateManualRoot(
+                    playbackHandRoot,
+                    handSide);
             if (!sourceValidation.success)
             {
                 result.message = "Ghost 원본 손 검증 실패: " + sourceValidation.message;

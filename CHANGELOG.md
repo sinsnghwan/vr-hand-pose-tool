@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.8 - 2026-09-01
+
+- 촬영 직후 미리보기 검증이 현재 Play Mode의 Scene 손을 영구 Playback Root 규칙으로 잘못 거부하던 문제를 수정했습니다.
+- 현재 Play 세션의 Scene Rig와 Runtime Clone은 즉시 Ghost 원본으로 허용하고, Ghost 자체를 원본으로 사용하는 경우는 계속 차단합니다.
+
 ## 0.3.7 - 2026-09-01
 
 - Scene 손 촬영 버튼을 누른 즉시 현재 Play Mode의 실제 Grab 물체 아래에 확인용 손 Ghost를 표시합니다.

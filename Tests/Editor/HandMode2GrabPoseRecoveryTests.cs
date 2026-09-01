@@ -316,6 +316,22 @@ namespace VRHandPoseTool.Editor.Tests
                 HandMode2PlaybackHandResolver.ValidateManualRoot(tracking.transform, HandSide.Right).success);
             Assert.IsFalse(
                 HandMode2PlaybackHandResolver.ValidateManualRoot(ghost.transform, HandSide.Right).success);
+
+            Assert.IsTrue(
+                HandMode2PlaybackHandResolver.ValidateRuntimePreviewRoot(
+                    clone.transform,
+                    HandSide.Right).success,
+                "현재 Play 세션의 Runtime Clone은 즉시 미리보기 원본으로 사용할 수 있어야 합니다.");
+            Assert.IsTrue(
+                HandMode2PlaybackHandResolver.ValidateRuntimePreviewRoot(
+                    tracking.transform,
+                    HandSide.Right).success,
+                "현재 Play 세션의 Tracking/Scene Rig도 즉시 미리보기 원본으로 사용할 수 있어야 합니다.");
+            Assert.IsFalse(
+                HandMode2PlaybackHandResolver.ValidateRuntimePreviewRoot(
+                    ghost.transform,
+                    HandSide.Right).success,
+                "Ghost 자체를 다시 복제하는 것은 계속 거부해야 합니다.");
         }
 
         [Test]

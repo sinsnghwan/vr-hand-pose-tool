@@ -139,6 +139,72 @@ namespace VRHandPoseTool.Editor
             return result;
         }
 
+        /// <summary>
+        /// 촬영 직후 같은 Play 세션에서만 사용할 임시 Ghost 원본을 검증합니다.
+        /// 영구 Playback Root와 달리 현재 Play Mode Scene Rig와 Runtime Clone을 허용하되,
+        /// Ghost를 다시 원본으로 사용하는 경우와 유효하지 않은 Skinned Rig는 거부합니다.
+        /// </summary>
+        internal static Result ValidateRuntimePreviewRoot(Transform root, HandSide handSide)
+        {
+            var result = new Result
+            {
+                source = ResolveSource.AssignedRoot,
+                handRoot = root,
+            };
+            if (root == null)
+            {
+                result.message = "즉시 Ghost 원본 손 Root가 지정되지 않았습니다.";
+                return result;
+            }
+
+            var current = root;
+            while (current != null)
+            {
+                if (current.GetComponent<HandGhostPreviewMarker>() != null
+                    || string.Equals(
+                        current.name,
+                        HandGhostPreviewService.GhostsRootName,
+                        StringComparison.Ordinal)
+                    || current.name.EndsWith(
+                        HandGhostPreviewService.CapturePreviewSuffix,
+                        StringComparison.Ordinal))
+                {
+                    result.message = "Ghost 오브젝트는 촬영 직후 미리보기 원본으로 사용할 수 없습니다.";
+                    return result;
+                }
+
+                current = current.parent;
+            }
+
+            var rig = HandSkinnedRigPoseCapture.Capture(root);
+            result.skeletonValidation = new HandSkeletonValidationResult
+            {
+                isValid = rig.success,
+                foundBoneCount = rig.bones?.Count ?? 0,
+                expectedBoneCount = rig.bones?.Count ?? 0,
+                summary = rig.message,
+            };
+            if (!rig.success)
+            {
+                result.message =
+                    $"{HandSideUtility.GetLabel(handSide)} 즉시 Ghost용 Skinned Rig 검증 실패: " +
+                    rig.message;
+                return result;
+            }
+
+            if (root.GetComponentInChildren<SkinnedMeshRenderer>(true) == null)
+            {
+                result.message = "SkinnedMeshRenderer가 없어 즉시 Ghost Mesh 원본으로 사용할 수 없습니다.";
+                return result;
+            }
+
+            result.success = true;
+            result.message =
+                $"{HandSideUtility.GetLabel(handSide)} 즉시 Ghost 원본 검증 완료: " +
+                HandPoseCaptureService.GetHierarchyPath(root);
+            return result;
+        }
+
         internal static GhostReadiness EvaluateGhostReadiness(
             GameObject targetObject,
             HandSide handSide,
