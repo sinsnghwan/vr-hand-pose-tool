@@ -71,7 +71,8 @@ namespace VRHandPoseTool.Editor
                 targetObject,
                 requirePlayMode: true,
                 validateManualRoot: false,
-                rootLabel: "Playback Hand Root");
+                rootLabel: "Playback Hand Root",
+                allowMissingTarget: false);
         }
 
         /// <summary>
@@ -81,7 +82,8 @@ namespace VRHandPoseTool.Editor
         public static Readiness EvaluateSceneHandSetupReadiness(
             HandSide handSide,
             Transform sceneHandRoot,
-            GameObject targetObject)
+            GameObject targetObject,
+            bool allowMissingRuntimeTarget = false)
         {
             return EvaluateDirectHandReadiness(
                 handSide,
@@ -89,7 +91,8 @@ namespace VRHandPoseTool.Editor
                 targetObject,
                 requirePlayMode: false,
                 validateManualRoot: true,
-                rootLabel: "Scene Hand Root");
+                rootLabel: "Scene Hand Root",
+                allowMissingTarget: allowMissingRuntimeTarget);
         }
 
         /// <summary>
@@ -106,7 +109,8 @@ namespace VRHandPoseTool.Editor
                 targetObject,
                 requirePlayMode: true,
                 validateManualRoot: true,
-                rootLabel: "Scene Hand Root");
+                rootLabel: "Scene Hand Root",
+                allowMissingTarget: false);
             if (EditorApplication.isPlaying
                 && !HandSceneObjectLocator.TryGetStored(
                     handSide,
@@ -126,7 +130,8 @@ namespace VRHandPoseTool.Editor
             GameObject targetObject,
             bool requirePlayMode,
             bool validateManualRoot,
-            string rootLabel)
+            string rootLabel,
+            bool allowMissingTarget)
         {
             var readiness = new Readiness
             {
@@ -168,7 +173,8 @@ namespace VRHandPoseTool.Editor
 
             if (targetObject == null)
             {
-                readiness.blockers.Add("Target Grab Object가 지정되지 않았습니다.");
+                if (!allowMissingTarget)
+                    readiness.blockers.Add("Target Grab Object가 지정되지 않았습니다.");
             }
             else
             {
@@ -200,7 +206,9 @@ namespace VRHandPoseTool.Editor
                 "HandPose",
                 "Playback Hand",
                 useHandRootAsAttach: false,
-                pendingGhostSourceLocatorJson: null);
+                pendingGhostSourceLocatorJson: null,
+                pendingObjectGhostAnchor: null,
+                pendingObjectGhostAnchorLocatorJson: null);
         }
 
         /// <summary>
@@ -210,7 +218,9 @@ namespace VRHandPoseTool.Editor
         public static CaptureResult CaptureAndSaveFromSceneHand(
             HandSide handSide,
             Transform sceneHandRoot,
-            GameObject targetObject)
+            GameObject targetObject,
+            GameObject pendingObjectGhostAnchor = null,
+            string pendingObjectGhostAnchorLocatorJson = null)
         {
             var readiness = EvaluateSceneHandReadiness(handSide, sceneHandRoot, targetObject);
             string sourceLocatorJson = null;
@@ -235,7 +245,9 @@ namespace VRHandPoseTool.Editor
                 "SceneHandPose",
                 "Scene Hand",
                 useHandRootAsAttach: true,
-                pendingGhostSourceLocatorJson: sourceLocatorJson);
+                pendingGhostSourceLocatorJson: sourceLocatorJson,
+                pendingObjectGhostAnchor: pendingObjectGhostAnchor,
+                pendingObjectGhostAnchorLocatorJson: pendingObjectGhostAnchorLocatorJson);
         }
 
         static CaptureResult CaptureAndSaveDirectHand(
@@ -247,7 +259,9 @@ namespace VRHandPoseTool.Editor
             string poseNameSuffix,
             string sourceLabel,
             bool useHandRootAsAttach,
-            string pendingGhostSourceLocatorJson)
+            string pendingGhostSourceLocatorJson,
+            GameObject pendingObjectGhostAnchor,
+            string pendingObjectGhostAnchorLocatorJson)
         {
             var result = new CaptureResult
             {
@@ -349,6 +363,8 @@ namespace VRHandPoseTool.Editor
                     pendingApplyHandSide = handSide,
                     registerPendingApply = EditorApplication.isPlaying,
                     pendingGhostSourceLocatorJson = pendingGhostSourceLocatorJson,
+                    pendingObjectGhostAnchor = pendingObjectGhostAnchor,
+                    pendingObjectGhostAnchorLocatorJson = pendingObjectGhostAnchorLocatorJson,
                 });
             result.saveResult = saveResult;
             result.pendingApplyRegistered = saveResult.pendingApplyRegistered;
@@ -361,11 +377,23 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
+            if (pendingObjectGhostAnchor != null && !saveResult.pendingApplyRegistered)
+            {
+                result.errors.Add(saveResult.pendingApplyMessage);
+                result.message =
+                    "Record Asset은 저장했지만 런타임 물체/손 Ghost 복원 예약에 실패했습니다.\n" +
+                    saveResult.pendingApplyMessage;
+                return result;
+            }
+
             result.success = true;
             var summary = new StringBuilder();
             summary.AppendLine(saveResult.message);
             summary.AppendLine($"Bone {result.boneCount} ({sourceLabel})");
             summary.AppendLine($"captureSource={captureSource} · capturedWhileGrabbed=false");
+            if (pendingObjectGhostAnchor != null)
+                summary.AppendLine(
+                    $"Play 종료 후 {pendingObjectGhostAnchor.name} 아래에 물체 Object Ghost와 손 Ghost를 함께 복원합니다.");
 
             if (result.warnings.Count > 0)
             {

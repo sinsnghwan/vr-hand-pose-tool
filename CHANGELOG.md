@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 - 2026-09-01
+
+- Play Mode에서만 생성되는 Grab Object를 시각 전용 Object Ghost Prefab으로 보존
+- `Ghost 저장 부모`로 지정한 영속 Scene Anchor 아래에 물체 Ghost와 손 Ghost를 함께 복원
+- Anchor 하위의 유일한/현재 잡힌 `XRGrabInteractable`을 Play Mode에서 실제 물체로 자동 감지
+- 런타임 물체의 위치·회전·world scale을 Anchor 기준으로 저장해 Play 종료 후 재현
+
 ## 0.3.2 - 2026-09-01
 
 - `Scene 손 직접 지정`을 기존 촬영 흐름과 동일한 Play Mode 촬영 방식으로 변경

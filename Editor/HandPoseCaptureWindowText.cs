@@ -59,7 +59,8 @@ namespace VRHandPoseTool.Editor
             HandCaptureShortcutScheduler scheduler,
             double now,
             GameObject target,
-            HandObjectGrabCaptureSource objectGrabCaptureSource = HandObjectGrabCaptureSource.TrackingHands)
+            HandObjectGrabCaptureSource objectGrabCaptureSource = HandObjectGrabCaptureSource.TrackingHands,
+            bool waitsForRuntimeObject = false)
         {
             if (scheduler != null && scheduler.IsPending)
             {
@@ -90,13 +91,17 @@ namespace VRHandPoseTool.Editor
 
             if (!EditorApplication.isPlaying)
             {
-                if (mode == HandPoseWorkflowMode.ObjectGrabPose && target == null)
+                if (mode == HandPoseWorkflowMode.ObjectGrabPose
+                    && target == null
+                    && !waitsForRuntimeObject)
                     return new Status("대기 · 잡기 자세를 적용할 물체를 선택하세요.", MessageType.Info);
                 if (mode == HandPoseWorkflowMode.ObjectGrabPose
                     && objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
                 {
                     return new Status(
-                        "대기 · Scene 손 Root를 지정한 뒤 Play Mode를 시작하세요.",
+                        waitsForRuntimeObject
+                            ? "대기 · Scene 손과 Ghost 저장 부모를 확인한 뒤 Play Mode를 시작하세요. 실제 물체는 Play 중 감지합니다."
+                            : "대기 · Scene 손 Root를 지정한 뒤 Play Mode를 시작하세요.",
                         MessageType.Info);
                 }
                 return new Status(
@@ -107,7 +112,11 @@ namespace VRHandPoseTool.Editor
             }
 
             if (mode == HandPoseWorkflowMode.ObjectGrabPose && target == null)
-                return new Status("확인 필요 · 잡기 자세를 적용할 물체를 선택하세요.", MessageType.Warning);
+                return new Status(
+                    waitsForRuntimeObject
+                        ? "대기 · 저장 부모 아래에 생성된 Grab 물체를 기다리는 중입니다. 여러 개면 실제 물체를 선택해 연결하세요."
+                        : "확인 필요 · 잡기 자세를 적용할 물체를 선택하세요.",
+                    waitsForRuntimeObject ? MessageType.Info : MessageType.Warning);
 
             if (mode == HandPoseWorkflowMode.ObjectGrabPose
                 && objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)

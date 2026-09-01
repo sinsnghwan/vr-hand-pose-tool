@@ -37,3 +37,14 @@
 7. Play Mode를 종료하면 Attach, Binding과 같은 손 모델의 Ghost가 Scene에 자동 적용됩니다.
 
 손 Root 아래에는 `SkinnedMeshRenderer`가 있어야 하며, Renderer가 사용하는 모든 bone은 지정한 Root 아래에 있어야 합니다.
+
+### Play Mode 종료 시 사라지는 측정기 등에 Ghost 남기기
+
+1. `촬영 손 종류`를 `Scene 손 직접 지정`으로 선택합니다.
+2. `Ghost 저장 부모`에 Play 종료 후에도 Scene에 남는 기준 오브젝트(예: `PreEntry_ItemRetrievalAnchor`)를 지정합니다.
+3. Play Mode를 시작합니다. 실제 측정기 아래에 `XRGrabInteractable`이 하나면 자동으로 감지됩니다.
+4. 자동 감지되지 않으면 Hierarchy에서 Play 중 실제 측정기를 선택하고 `Play 중 현재 선택한 실제 물체 사용`을 누릅니다.
+5. Scene 손으로 잡는 자세를 만든 뒤 해당 손을 촬영하고 Play Mode를 종료합니다.
+6. 저장 부모 아래에 `VRHandPoseTool_ObjectGhosts/측정기_ObjectGhost/VRHandPoseTool_Ghosts/손_Ghost`가 생성됩니다.
+
+이 경로는 런타임 측정기의 Renderer만 Prefab Asset으로 보존합니다. Rigidbody, Collider, XR Grab Interactable과 사용자 스크립트는 Object Ghost에서 제거됩니다. 실제 런타임 물체가 사라져도 물체 Ghost와 그 자식인 손 Ghost는 함께 Scene에 남으며, 저장 부모를 이동하면 둘이 같이 이동합니다.

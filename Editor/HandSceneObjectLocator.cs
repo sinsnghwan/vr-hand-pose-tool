@@ -17,6 +17,7 @@ namespace VRHandPoseTool.Editor
         VisualOffset = 1,
         GrabTarget = 2,
         SceneHandRoot = 3,
+        RuntimeGhostAnchor = 4,
     }
 
     /// <summary>
@@ -82,7 +83,8 @@ namespace VRHandPoseTool.Editor
 
             if (Application.isPlaying
                 || (EditorApplication.isPlayingOrWillChangePlaymode
-                    && role != SceneObjectLocatorRole.SceneHandRoot))
+                    && role != SceneObjectLocatorRole.SceneHandRoot
+                    && role != SceneObjectLocatorRole.RuntimeGhostAnchor))
             {
                 errorMessage = "Locator는 Edit Mode에서만 캡처할 수 있습니다.";
                 return false;
@@ -153,6 +155,11 @@ namespace VRHandPoseTool.Editor
             {
                 hasSmr = false;
                 skeletonValid = target.GetComponent<XRGrabInteractable>() != null;
+            }
+            else if (role == SceneObjectLocatorRole.RuntimeGhostAnchor)
+            {
+                hasSmr = false;
+                skeletonValid = true;
             }
 
             FindHierarchyHints(target, out var xrOriginHint, out var controllerHint);
@@ -232,6 +239,7 @@ namespace VRHandPoseTool.Editor
             ClearStored(handSide, SceneObjectLocatorRole.VisualOffset);
             ClearStored(handSide, SceneObjectLocatorRole.GrabTarget);
             ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
+            ClearStored(handSide, SceneObjectLocatorRole.RuntimeGhostAnchor);
         }
 
         public static ResolveResult Resolve(
@@ -454,6 +462,19 @@ namespace VRHandPoseTool.Editor
                         StringComparison.Ordinal))
                 {
                     errorMessage = "Target 이름이 Locator와 일치하지 않습니다.";
+                    return false;
+                }
+            }
+            else if (expectedRole == SceneObjectLocatorRole.RuntimeGhostAnchor)
+            {
+                if (locator.transformNamePath != null
+                    && locator.transformNamePath.Length > 0
+                    && !string.Equals(
+                        resolved.name,
+                        locator.transformNamePath[locator.transformNamePath.Length - 1],
+                        StringComparison.Ordinal))
+                {
+                    errorMessage = "Runtime Ghost Anchor 이름이 Locator와 일치하지 않습니다.";
                     return false;
                 }
             }

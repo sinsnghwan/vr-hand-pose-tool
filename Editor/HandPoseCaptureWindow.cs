@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEditor.ShortcutManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 namespace VRHandPoseTool.Editor
 {
@@ -22,6 +23,9 @@ namespace VRHandPoseTool.Editor
         [SerializeField] string m_LeftSceneHandLocatorJson;
         [SerializeField] string m_RightSceneHandLocatorJson;
         [SerializeField] GameObject m_Target;
+        [SerializeField] GameObject m_RuntimeObjectGhostAnchor;
+        [SerializeField] string m_LeftRuntimeObjectGhostAnchorLocatorJson;
+        [SerializeField] string m_RightRuntimeObjectGhostAnchorLocatorJson;
         [SerializeField] HandObjectGrabCaptureSource m_ObjectGrabCaptureSource;
         [SerializeField] InputActionReference m_LeftGripAction;
         [SerializeField] InputActionReference m_RightGripAction;
@@ -47,6 +51,7 @@ namespace VRHandPoseTool.Editor
         string m_ApprovedSetupStatus;
         string m_PlaybackSetupStatus;
         string m_SceneHandSourceStatus;
+        string m_RuntimeObjectGhostStatus;
 
         [MenuItem(MenuPath)]
         public static void ShowWindow()
@@ -126,12 +131,15 @@ namespace VRHandPoseTool.Editor
                 && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
             {
                 CacheSceneHandLocatorsForPlay(preserveExistingOnFailure: true);
+                CacheRuntimeObjectGhostAnchorLocators(preserveExistingOnFailure: true);
             }
             if (state == PlayModeStateChange.EnteredPlayMode
                 && m_Mode == HandPoseWorkflowMode.ObjectGrabPose
                 && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
             {
                 RestoreSceneHandReferencesFromLocators();
+                RestoreRuntimeObjectGhostAnchorReference();
+                TryAutoResolveRuntimeGrabTarget();
             }
             if (state == PlayModeStateChange.ExitingPlayMode)
             {
@@ -142,13 +150,20 @@ namespace VRHandPoseTool.Editor
                 EditorApplication.delayCall += () =>
                 {
                     if (m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+                    {
                         RestoreSceneHandReferencesFromLocators();
-                    m_Workflow?.FinalizeMode2(
-                        m_Target,
-                        m_LeftPlayback,
-                        m_RightPlayback,
-                        m_LeftSceneHand,
-                        m_RightSceneHand);
+                        RestoreRuntimeObjectGhostAnchorReference();
+                    }
+                    if (m_ObjectGrabCaptureSource != HandObjectGrabCaptureSource.SceneHands
+                        || m_RuntimeObjectGhostAnchor == null)
+                    {
+                        m_Workflow?.FinalizeMode2(
+                            m_Target,
+                            m_LeftPlayback,
+                            m_RightPlayback,
+                            m_LeftSceneHand,
+                            m_RightSceneHand);
+                    }
                     RefreshPreflight();
                 };
             Repaint();
@@ -156,6 +171,13 @@ namespace VRHandPoseTool.Editor
 
         void Tick()
         {
+            if (EditorApplication.isPlaying
+                && m_Mode == HandPoseWorkflowMode.ObjectGrabPose
+                && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                && m_RuntimeObjectGhostAnchor != null)
+            {
+                TryAutoResolveRuntimeGrabTarget();
+            }
             if (EditorApplication.isPlaying
                 && m_ObjectGrabCaptureSource != HandObjectGrabCaptureSource.SceneHands
                 && EditorApplication.timeSinceStartup >= m_NextAutoResolve)
@@ -194,7 +216,10 @@ namespace VRHandPoseTool.Editor
             m_HasLastSelection = true;
             m_Workflow.Capture(selection, m_LeftTracking, m_RightTracking, m_Target,
                 m_LeftPlayback, m_RightPlayback, m_LeftGripAction, m_RightGripAction,
-                m_ObjectGrabCaptureSource, m_LeftSceneHand, m_RightSceneHand);
+                m_ObjectGrabCaptureSource, m_LeftSceneHand, m_RightSceneHand,
+                m_RuntimeObjectGhostAnchor,
+                m_LeftRuntimeObjectGhostAnchorLocatorJson,
+                m_RightRuntimeObjectGhostAnchorLocatorJson);
             Repaint();
         }
 
@@ -295,12 +320,26 @@ namespace VRHandPoseTool.Editor
             }
 
             EditorGUI.BeginChangeCheck();
-            var target = (GameObject)EditorGUILayout.ObjectField("잡을 물체", m_Target, typeof(GameObject), true);
+            var target = (GameObject)EditorGUILayout.ObjectField(
+                "잡을 실제 물체",
+                m_Target,
+                typeof(GameObject),
+                true);
             if (EditorGUI.EndChangeCheck()) SetTarget(target);
-            if (GUILayout.Button("현재 선택한 물체 사용", GUILayout.Height(26)))
+            if (GUILayout.Button(
+                    EditorApplication.isPlaying
+                        ? "Play 중 현재 선택한 실제 물체 사용"
+                        : "현재 선택한 물체 사용",
+                    GUILayout.Height(26)))
                 SetTarget(Selection.activeGameObject);
 
-            EditorGUILayout.LabelField(m_Target == null ? "대상: 선택되지 않음" : $"대상: {m_Target.name}");
+            EditorGUILayout.LabelField(
+                m_Target == null
+                    ? m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                      && m_RuntimeObjectGhostAnchor != null
+                        ? "실제 물체: Play 중 생성/잡힌 물체 자동 감지 대기"
+                        : "대상: 선택되지 않음"
+                    : $"실제 물체: {m_Target.name}");
             DrawObjectGrabCaptureSource();
             EditorGUILayout.LabelField($"적용 손: {HandPoseCaptureWindowText.SelectionLabel(CurrentSelection)}");
             EditorGUILayout.LabelField("촬영 후 포즈·잡기 위치·고스트가 자동 적용됩니다.", EditorStyles.wordWrappedMiniLabel);
@@ -321,6 +360,11 @@ namespace VRHandPoseTool.Editor
             {
                 CancelScheduled("촬영 손 종류가 변경되어 예약 촬영을 취소했습니다.");
                 m_ObjectGrabCaptureSource = source;
+                if (source == HandObjectGrabCaptureSource.SceneHands)
+                {
+                    CacheSceneHandLocatorsForPlay(preserveExistingOnFailure: true);
+                    CacheRuntimeObjectGhostAnchorLocators(preserveExistingOnFailure: true);
+                }
                 m_Workflow.Reset(source == HandObjectGrabCaptureSource.SceneHands
                     ? "Scene 손을 지정하고 Play Mode에서 잡기 포즈를 만든 뒤 촬영하세요."
                     : "Play Mode에서 XR 추적 손으로 잡기 Pose를 만든 뒤 촬영하세요.");
@@ -339,6 +383,32 @@ namespace VRHandPoseTool.Editor
                 "그다음 Play Mode에서 기존 방식대로 손 모양과 위치를 조정하고 촬영합니다. " +
                 "Play Mode를 종료하면 Ghost가 Scene에 남습니다.",
                 MessageType.Info);
+
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("Play 후 사라지는 물체", EditorStyles.miniBoldLabel);
+            EditorGUI.BeginChangeCheck();
+            GameObject runtimeGhostAnchor;
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                runtimeGhostAnchor = (GameObject)EditorGUILayout.ObjectField(
+                    "Ghost 저장 부모",
+                    m_RuntimeObjectGhostAnchor,
+                    typeof(GameObject),
+                    true);
+            }
+            if (EditorGUI.EndChangeCheck())
+                SetRuntimeObjectGhostAnchor(runtimeGhostAnchor);
+
+            EditorGUILayout.HelpBox(
+                m_RuntimeObjectGhostAnchor == null
+                    ? "측정기처럼 Play Mode에서 생성되고 종료하면 사라지는 물체라면, " +
+                      "여기에 측정기 생성 기준이 되는 Scene Anchor를 지정하세요. " +
+                      "일반 Scene 물체라면 비워 두세요."
+                    : $"{m_RuntimeObjectGhostAnchor.name} 아래에 '물체 Object Ghost → 손 Ghost'를 함께 남깁니다. " +
+                      "Play 중 실제 물체가 Anchor 아래에 하나면 자동 감지하며, 아니면 실제 물체를 선택하고 위 버튼을 누르세요.",
+                m_RuntimeObjectGhostAnchor == null ? MessageType.None : MessageType.Info);
+            if (!string.IsNullOrWhiteSpace(m_RuntimeObjectGhostStatus))
+                EditorGUILayout.LabelField(m_RuntimeObjectGhostStatus, EditorStyles.wordWrappedMiniLabel);
 
             EditorGUI.BeginChangeCheck();
             Transform left;
@@ -373,7 +443,11 @@ namespace VRHandPoseTool.Editor
 
             var readiness = EditorApplication.isPlaying
                 ? HandGrabPoseCaptureService.EvaluateSceneHandReadiness(handSide, handRoot, m_Target)
-                : HandGrabPoseCaptureService.EvaluateSceneHandSetupReadiness(handSide, handRoot, m_Target);
+                : HandGrabPoseCaptureService.EvaluateSceneHandSetupReadiness(
+                    handSide,
+                    handRoot,
+                    m_Target,
+                    allowMissingRuntimeTarget: m_RuntimeObjectGhostAnchor != null);
             EditorGUILayout.LabelField(
                 readiness.canCapture
                     ? EditorApplication.isPlaying
@@ -507,8 +581,146 @@ namespace VRHandPoseTool.Editor
 
         void SetTarget(GameObject target)
         {
+            if (target != null && EditorApplication.isPlaying)
+            {
+                var resolved = HandGrabTargetResolver.Resolve(target);
+                if (resolved.success)
+                    target = resolved.canonicalTarget;
+            }
+
             m_Target = target;
+            if (m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                && m_RuntimeObjectGhostAnchor != null)
+            {
+                m_Workflow.Reset(target == null
+                    ? "Play Mode에서 생성된 실제 물체를 기다리는 중입니다."
+                    : $"실제 Grab 물체 연결: {target.name}. 손 자세를 만든 뒤 촬영하세요.");
+                return;
+            }
             m_Workflow.PrepareMode2Target(target);
+        }
+
+        void SetRuntimeObjectGhostAnchor(GameObject anchor)
+        {
+            m_RuntimeObjectGhostAnchor = anchor;
+            if (anchor != null && m_Target == anchor)
+                m_Target = null;
+
+            CacheRuntimeObjectGhostAnchorLocators();
+            m_Workflow.Reset(anchor == null
+                ? "일반 Scene 물체 촬영 방식으로 설정했습니다."
+                : "Ghost 저장 부모를 지정했습니다. Play Mode에서 실제 물체가 생성되면 자동 감지합니다.");
+        }
+
+        void CacheRuntimeObjectGhostAnchorLocators(bool preserveExistingOnFailure = false)
+        {
+            var left = CacheRuntimeObjectGhostAnchorLocator(
+                HandSide.Left,
+                ref m_LeftRuntimeObjectGhostAnchorLocatorJson,
+                preserveExistingOnFailure);
+            var right = CacheRuntimeObjectGhostAnchorLocator(
+                HandSide.Right,
+                ref m_RightRuntimeObjectGhostAnchorLocatorJson,
+                preserveExistingOnFailure);
+            m_RuntimeObjectGhostStatus = string.Join(
+                "\n",
+                new[] { left, right }.Where(message => !string.IsNullOrWhiteSpace(message)));
+        }
+
+        string CacheRuntimeObjectGhostAnchorLocator(
+            HandSide handSide,
+            ref string locatorJson,
+            bool preserveExistingOnFailure)
+        {
+            if (m_RuntimeObjectGhostAnchor == null)
+            {
+                locatorJson = string.Empty;
+                HandSceneObjectLocator.ClearStored(
+                    handSide,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor);
+                return null;
+            }
+
+            if (!HandSceneObjectLocator.TryCapture(
+                    m_RuntimeObjectGhostAnchor.transform,
+                    handSide,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor,
+                    out var locator,
+                    out var errorMessage))
+            {
+                if (preserveExistingOnFailure
+                    && HandSceneObjectLocator.FromJson(locatorJson) != null)
+                    return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor는 기존 저장 정보를 사용합니다.";
+
+                locatorJson = string.Empty;
+                return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor 저장 실패: {errorMessage}";
+            }
+
+            HandSceneObjectLocator.Store(
+                handSide,
+                SceneObjectLocatorRole.RuntimeGhostAnchor,
+                locator);
+            locatorJson = HandSceneObjectLocator.ToJson(locator);
+            return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor 준비 완료: {m_RuntimeObjectGhostAnchor.name}";
+        }
+
+        void RestoreRuntimeObjectGhostAnchorReference()
+        {
+            var locator = HandSceneObjectLocator.FromJson(m_LeftRuntimeObjectGhostAnchorLocatorJson)
+                ?? HandSceneObjectLocator.FromJson(m_RightRuntimeObjectGhostAnchorLocatorJson);
+            if (locator == null)
+            {
+                m_RuntimeObjectGhostAnchor = null;
+                return;
+            }
+
+            var handSide = (HandSide)locator.handSide;
+            var resolved = HandSceneObjectLocator.Resolve(
+                locator,
+                handSide,
+                SceneObjectLocatorRole.RuntimeGhostAnchor,
+                allowPlaybackFinderFallback: false);
+            if (!resolved.success || resolved.transform == null)
+            {
+                m_RuntimeObjectGhostAnchor = null;
+                m_RuntimeObjectGhostStatus = "Ghost 저장 부모 복원 실패: " + resolved.message;
+                return;
+            }
+
+            m_RuntimeObjectGhostAnchor = resolved.transform.gameObject;
+            m_RuntimeObjectGhostStatus = "Ghost 저장 부모 연결됨: " + m_RuntimeObjectGhostAnchor.name;
+        }
+
+        void TryAutoResolveRuntimeGrabTarget()
+        {
+            if (!EditorApplication.isPlaying || m_RuntimeObjectGhostAnchor == null)
+                return;
+
+            if (m_Target != null
+                && m_Target != m_RuntimeObjectGhostAnchor
+                && m_Target.GetComponent<XRGrabInteractable>() != null)
+                return;
+
+            var candidates = m_RuntimeObjectGhostAnchor
+                .GetComponentsInChildren<XRGrabInteractable>(true)
+                .Where(candidate => candidate != null
+                    && candidate.gameObject != m_RuntimeObjectGhostAnchor)
+                .ToArray();
+            var selected = candidates
+                .Where(candidate => candidate.interactorsSelecting.Count > 0)
+                .ToArray();
+            var resolved = selected.Length == 1
+                ? selected[0]
+                : candidates.Length == 1
+                    ? candidates[0]
+                    : null;
+            if (resolved == null || resolved.gameObject == m_Target)
+                return;
+
+            m_Target = resolved.gameObject;
+            m_RuntimeObjectGhostStatus =
+                $"Play 중 실제 Grab 물체 자동 감지: {HandGrabTargetResolver.GetHierarchyPath(resolved.transform)}";
+            m_Workflow.Reset($"실제 Grab 물체 자동 연결: {resolved.name}. 손 자세를 만든 뒤 촬영하세요.");
         }
 
         static void DrawHandStatus(string label, Transform hand)
@@ -524,7 +736,9 @@ namespace VRHandPoseTool.Editor
             var status = HandPoseCaptureWindowText.BuildStatus(
                 m_Mode, m_Workflow.Phase, CurrentSelection,
                 m_Scheduler, EditorApplication.timeSinceStartup, m_Target,
-                m_ObjectGrabCaptureSource);
+                m_ObjectGrabCaptureSource,
+                m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                && m_RuntimeObjectGhostAnchor != null);
             EditorGUILayout.HelpBox(status.message, status.messageType);
 
             if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose

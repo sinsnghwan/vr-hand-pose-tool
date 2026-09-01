@@ -79,6 +79,8 @@ Controller 설정(Animator, Grip Driver, IAM)과 Visual Offset은 툴의 **Edit 
   - 기존 촬영 방식과 동일하게 Play Mode에서 손 모양과 위치를 조정한 뒤 해당 손의 `촬영`을 누릅니다.
   - Play Mode를 종료하면 Record를 기준으로 Attach·Binding·Ghost가 Scene에 자동 적용되어 남습니다.
   - 이 방식은 XR Hand Tracking이나 패키지가 생성한 Playback Hand를 요구하지 않습니다.
+  - 측정기처럼 Play 종료 시 사라지는 물체는 `Ghost 저장 부모`에 영속 Scene Anchor를 지정합니다.
+  - 촬영 시 실제 물체의 시각 전용 Object Ghost를 보존하고, Play 종료 후 `Anchor → Object Ghost → Hand Ghost` 계층으로 복원합니다.
 
 ## 현재 미지원
 

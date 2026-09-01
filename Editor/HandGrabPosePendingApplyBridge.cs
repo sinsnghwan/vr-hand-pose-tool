@@ -31,6 +31,12 @@ namespace VRHandPoseTool.Editor
             public string targetGlobalObjectId;
             public string targetLocatorJson;
             public string sourceHandLocatorJson;
+            public string runtimeObjectGhostAnchorLocatorJson;
+            public string runtimeObjectGhostPrefabPath;
+            public string runtimeObjectGhostName;
+            public Vector3 runtimeObjectGhostAnchorLocalPosition;
+            public Quaternion runtimeObjectGhostAnchorLocalRotation;
+            public Vector3 runtimeObjectGhostWorldScale;
             public string recordAssetPath;
             public int handSide;
             public string createdAtUtc;
@@ -136,7 +142,9 @@ namespace VRHandPoseTool.Editor
             GameObject targetObject,
             HandSide handSide,
             string recordAssetPath,
-            string sourceHandLocatorJson = null)
+            string sourceHandLocatorJson = null,
+            GameObject runtimeObjectGhostAnchor = null,
+            string runtimeObjectGhostAnchorLocatorJson = null)
         {
             if (targetObject == null)
                 return Failed("Target Object가 null이라 Pending Apply를 등록할 수 없습니다.");
@@ -167,11 +175,52 @@ namespace VRHandPoseTool.Editor
                     "Scene을 저장한 뒤 다시 캡처하세요.");
             }
 
+            var useRuntimeObjectGhost = runtimeObjectGhostAnchor != null
+                || !string.IsNullOrWhiteSpace(runtimeObjectGhostAnchorLocatorJson);
+            RuntimeObjectGhostPersistenceService.CaptureResult runtimeObjectGhost = default;
+            if (useRuntimeObjectGhost)
+            {
+                if (runtimeObjectGhostAnchor == null
+                    || string.IsNullOrWhiteSpace(runtimeObjectGhostAnchorLocatorJson))
+                {
+                    return Failed(
+                        "런타임 물체 Ghost 저장에는 Edit Mode에서 지정한 Scene Anchor가 필요합니다.");
+                }
+
+                var anchorLocator = HandSceneObjectLocator.FromJson(runtimeObjectGhostAnchorLocatorJson);
+                if (anchorLocator == null
+                    || !anchorLocator.isValid
+                    || anchorLocator.handSide != (int)handSide
+                    || anchorLocator.targetRole != (int)SceneObjectLocatorRole.RuntimeGhostAnchor
+                    || !string.Equals(
+                        anchorLocator.scenePath,
+                        runtimeObjectGhostAnchor.scene.path,
+                        StringComparison.OrdinalIgnoreCase)
+                    || !HandSceneObjectLocator.TryBuildHierarchyPaths(
+                        runtimeObjectGhostAnchor.transform,
+                        out var anchorSiblingPath,
+                        out var anchorNamePath,
+                        out _)
+                    || !PathsEqual(anchorLocator.siblingIndexPath, anchorSiblingPath)
+                    || !PathsEqual(anchorLocator.transformNamePath, anchorNamePath))
+                {
+                    return Failed("런타임 Object Ghost Anchor Locator가 유효하지 않습니다.");
+                }
+
+                runtimeObjectGhost = RuntimeObjectGhostPersistenceService.CaptureDuringPlay(
+                    targetObject,
+                    runtimeObjectGhostAnchor,
+                    HandGhostAppearanceSettings.Default);
+                if (!runtimeObjectGhost.success)
+                    return Failed(runtimeObjectGhost.message);
+            }
+
             // Component 교체(XRGrabInteractable → HandSideAwareGrabInteractable) 후에도 유지되도록
             // Grab 컴포넌트가 아니라 Target GameObject의 GlobalObjectId를 저장합니다.
             TryGetGlobalObjectIdString(targetObject, out var globalObjectId, out var globalIdError);
             var targetLocatorJson = BuildTargetLocatorJson(targetObject, handSide, globalObjectId);
-            if (string.IsNullOrWhiteSpace(globalObjectId)
+            if (!useRuntimeObjectGhost
+                && string.IsNullOrWhiteSpace(globalObjectId)
                 && string.IsNullOrWhiteSpace(targetLocatorJson))
             {
                 return Failed(
@@ -199,6 +248,12 @@ namespace VRHandPoseTool.Editor
                 targetGlobalObjectId = globalObjectId,
                 targetLocatorJson = targetLocatorJson,
                 sourceHandLocatorJson = sourceHandLocatorJson ?? string.Empty,
+                runtimeObjectGhostAnchorLocatorJson = runtimeObjectGhostAnchorLocatorJson ?? string.Empty,
+                runtimeObjectGhostPrefabPath = runtimeObjectGhost.prefabPath ?? string.Empty,
+                runtimeObjectGhostName = runtimeObjectGhost.ghostName ?? string.Empty,
+                runtimeObjectGhostAnchorLocalPosition = runtimeObjectGhost.anchorLocalPosition,
+                runtimeObjectGhostAnchorLocalRotation = runtimeObjectGhost.anchorLocalRotation,
+                runtimeObjectGhostWorldScale = runtimeObjectGhost.worldScale,
                 recordAssetPath = recordAssetPath,
                 handSide = (int)handSide,
                 createdAtUtc = DateTime.UtcNow.ToString("o"),
@@ -242,7 +297,9 @@ namespace VRHandPoseTool.Editor
                 message =
                     $"적용 대기 등록: {pending.targetDisplayName} / {HandSideUtility.GetLabel(handSide)} " +
                     $"(전체 {pendingEntries.Count}건)\n" +
-                    "Play Mode를 종료하면 Attach와 Binding이 Scene에 적용됩니다.",
+                    (useRuntimeObjectGhost
+                        ? "Play Mode를 종료하면 물체 Object Ghost와 손 Ghost가 Scene Anchor 아래에 함께 복원됩니다."
+                        : "Play Mode를 종료하면 Attach와 Binding이 Scene에 적용됩니다."),
             };
         }
 
@@ -435,6 +492,9 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
+            if (!string.IsNullOrWhiteSpace(pending.runtimeObjectGhostPrefabPath))
+                return TryApplyRuntimeObjectGhostPending(pending, activeScene, out message);
+
             var targetGameObject = ResolvePendingTarget(pending, handSide: (HandSide)pending.handSide, out var resolveMessage);
             if (targetGameObject == null)
             {
@@ -568,6 +628,88 @@ namespace VRHandPoseTool.Editor
             EditorSceneManager.MarkSceneDirty(activeScene);
 
             message = sb.ToString().TrimEnd();
+            return true;
+        }
+
+        static bool TryApplyRuntimeObjectGhostPending(
+            PendingApplyData pending,
+            Scene activeScene,
+            out string message)
+        {
+            message = null;
+            var handSide = (HandSide)pending.handSide;
+            var record = AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(pending.recordAssetPath);
+            if (record == null)
+            {
+                message = $"자동 적용 실패: Record Asset을 찾을 수 없습니다. ({pending.recordAssetPath})";
+                return false;
+            }
+
+            if (!record.MatchesHandSide(handSide) || !record.HasBoneData)
+            {
+                message = "자동 적용 실패: 런타임 Object Ghost용 Record의 손 방향 또는 bone 데이터가 유효하지 않습니다.";
+                return false;
+            }
+
+            var anchorLocator = HandSceneObjectLocator.FromJson(
+                pending.runtimeObjectGhostAnchorLocatorJson);
+            var anchorResolved = HandSceneObjectLocator.Resolve(
+                anchorLocator,
+                handSide,
+                SceneObjectLocatorRole.RuntimeGhostAnchor,
+                allowPlaybackFinderFallback: false);
+            if (!anchorResolved.success || anchorResolved.transform == null)
+            {
+                message = "자동 적용 실패: Object Ghost 저장 Anchor를 복원하지 못했습니다.\n" +
+                          anchorResolved.message;
+                return false;
+            }
+
+            var objectGhost = RuntimeObjectGhostPersistenceService.RestoreInEditMode(
+                anchorResolved.transform.gameObject,
+                pending.runtimeObjectGhostPrefabPath,
+                pending.runtimeObjectGhostName,
+                pending.runtimeObjectGhostAnchorLocalPosition,
+                pending.runtimeObjectGhostAnchorLocalRotation,
+                pending.runtimeObjectGhostWorldScale);
+            if (!objectGhost.success || objectGhost.ghost == null)
+            {
+                message = "자동 적용 실패: " + objectGhost.message;
+                return false;
+            }
+
+            if (!TryResolveGhostSource(
+                    pending,
+                    record,
+                    handSide,
+                    out var ghostSource,
+                    out var ghostSourceMessage))
+            {
+                message = "자동 적용 일부 실패: 물체 Ghost는 복원했지만 손 Ghost 원본을 준비하지 못했습니다.\n" +
+                          ghostSourceMessage;
+                return false;
+            }
+
+            var handGhost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
+                objectGhost.ghost,
+                ghostSource,
+                record,
+                HandGhostAppearanceSettings.Default,
+                handSide);
+            if (!handGhost.success)
+            {
+                message = "자동 적용 일부 실패: 물체 Ghost는 복원했지만 손 Ghost 생성에 실패했습니다.\n" +
+                          handGhost.message;
+                return false;
+            }
+
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            message =
+                "런타임 물체 Ghost 복원 완료:\n" +
+                objectGhost.message + "\n" +
+                $"✓ {HandSideUtility.GetLabel(handSide)} 손 Ghost를 물체 Ghost 자식으로 배치했습니다.\n" +
+                "측정기 원본이 Play 종료 후 사라져도 물체와 손 Ghost는 함께 Scene에 남습니다.\n" +
+                "Scene을 저장하세요.";
             return true;
         }
 
@@ -1069,7 +1211,9 @@ namespace VRHandPoseTool.Editor
                 && !string.IsNullOrWhiteSpace(pending.applyToken)
                 && !string.IsNullOrWhiteSpace(pending.scenePath)
                 && (!string.IsNullOrWhiteSpace(pending.targetGlobalObjectId)
-                    || !string.IsNullOrWhiteSpace(pending.targetLocatorJson))
+                    || !string.IsNullOrWhiteSpace(pending.targetLocatorJson)
+                    || (!string.IsNullOrWhiteSpace(pending.runtimeObjectGhostPrefabPath)
+                        && !string.IsNullOrWhiteSpace(pending.runtimeObjectGhostAnchorLocatorJson)))
                 && !string.IsNullOrWhiteSpace(pending.recordAssetPath)
                 && (pending.handSide == (int)HandSide.Left
                     || pending.handSide == (int)HandSide.Right);

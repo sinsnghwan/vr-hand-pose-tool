@@ -28,6 +28,8 @@ namespace VRHandPoseTool.Editor
             public HandSide pendingApplyHandSide;
             public bool registerPendingApply;
             public string pendingGhostSourceLocatorJson;
+            public GameObject pendingObjectGhostAnchor;
+            public string pendingObjectGhostAnchorLocatorJson;
         }
 
         public static string BuildDefaultFileName(string targetObjectName, HandSide handSide)
@@ -160,7 +162,9 @@ namespace VRHandPoseTool.Editor
                         options.Value.pendingApplyTarget,
                         options.Value.pendingApplyHandSide,
                         assetPath,
-                        options.Value.pendingGhostSourceLocatorJson);
+                        options.Value.pendingGhostSourceLocatorJson,
+                        options.Value.pendingObjectGhostAnchor,
+                        options.Value.pendingObjectGhostAnchorLocatorJson);
 
                     saveResult.pendingApplyRegistered = pendingResult.success;
                     saveResult.pendingApplyMessage = pendingResult.message;

@@ -79,7 +79,10 @@ namespace VRHandPoseTool.Editor
             InputActionReference rightGripAction,
             HandObjectGrabCaptureSource objectGrabCaptureSource = HandObjectGrabCaptureSource.TrackingHands,
             Transform leftSceneHand = null,
-            Transform rightSceneHand = null)
+            Transform rightSceneHand = null,
+            GameObject runtimeObjectGhostAnchor = null,
+            string leftRuntimeObjectGhostAnchorLocatorJson = null,
+            string rightRuntimeObjectGhostAnchorLocatorJson = null)
         {
             if (!CanUseSelection(selection, out var reason)) return Fail(reason);
             if (Mode == HandPoseWorkflowMode.BasicOpenGrip)
@@ -96,7 +99,14 @@ namespace VRHandPoseTool.Editor
             }
 
             return objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
-                ? CaptureMode2FromSceneHands(selection, leftSceneHand, rightSceneHand, target)
+                ? CaptureMode2FromSceneHands(
+                    selection,
+                    leftSceneHand,
+                    rightSceneHand,
+                    target,
+                    runtimeObjectGhostAnchor,
+                    leftRuntimeObjectGhostAnchorLocatorJson,
+                    rightRuntimeObjectGhostAnchorLocatorJson)
                 : CaptureMode2FromTrackingHands(selection, leftTracking, rightTracking, target);
         }
 
@@ -207,7 +217,10 @@ namespace VRHandPoseTool.Editor
             HandCaptureSelection selection,
             Transform left,
             Transform right,
-            GameObject target)
+            GameObject target,
+            GameObject runtimeObjectGhostAnchor,
+            string leftRuntimeObjectGhostAnchorLocatorJson,
+            string rightRuntimeObjectGhostAnchorLocatorJson)
         {
             if (!EditorApplication.isPlaying)
                 return Fail("Scene 손 촬영은 Play Mode에서만 가능합니다.");
@@ -230,7 +243,15 @@ namespace VRHandPoseTool.Editor
             var newRecords = new Dictionary<HandSide, HandGrabPoseRecord>();
             foreach (var side in sides)
             {
-                var captured = HandGrabPoseCaptureService.CaptureAndSaveFromSceneHand(side, roots[side], target);
+                var anchorLocatorJson = side == HandSide.Left
+                    ? leftRuntimeObjectGhostAnchorLocatorJson
+                    : rightRuntimeObjectGhostAnchorLocatorJson;
+                var captured = HandGrabPoseCaptureService.CaptureAndSaveFromSceneHand(
+                    side,
+                    roots[side],
+                    target,
+                    runtimeObjectGhostAnchor,
+                    anchorLocatorJson);
                 if (!captured.success)
                     return Fail($"{side} Scene 손 촬영 실패: {captured.message}");
                 newRecords[side] = captured.saveResult.asset;
@@ -241,7 +262,9 @@ namespace VRHandPoseTool.Editor
             SessionSelection = selection;
             Message =
                 $"{selection} Scene 손 Record 저장 완료. " +
-                "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.";
+                (runtimeObjectGhostAnchor != null
+                    ? "Play Mode를 종료하면 물체 Object Ghost와 손 Ghost를 저장 부모 아래에 함께 복원합니다."
+                    : "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.");
             return true;
         }
 

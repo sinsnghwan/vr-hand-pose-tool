@@ -103,6 +103,126 @@ namespace VRHandPoseTool.Editor.Tests
             Object.DestroyImmediate(result.ghost.transform.parent.gameObject);
         }
 
+        [Test]
+        public void RestoreRuntimeObjectGhost_ParentsUnderAnchorAndKeepsExistingHandChildren()
+        {
+            const string prefabPath =
+                "Assets/VRHandPoseToolOutput/ObjectGhosts/RuntimeMeter_ObjectGhost.prefab";
+            EnsureObjectGhostOutputFolder();
+
+            var prefabSource = new GameObject("RuntimeMeter_ObjectGhost");
+            try
+            {
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(prefabSource, prefabPath));
+            }
+            finally
+            {
+                Object.DestroyImmediate(prefabSource);
+            }
+
+            try
+            {
+                var anchor = new GameObject("MeasurementAnchor");
+                anchor.transform.localScale = Vector3.one * 2f;
+                var localPosition = new Vector3(0.2f, 0.3f, -0.4f);
+                var localRotation = Quaternion.Euler(5f, 30f, 10f);
+                var worldScale = new Vector3(1f, 2f, 3f);
+
+                var first = RuntimeObjectGhostPersistenceService.RestoreInEditMode(
+                    anchor,
+                    prefabPath,
+                    "RuntimeMeter_ObjectGhost",
+                    localPosition,
+                    localRotation,
+                    worldScale);
+
+                Assert.IsTrue(first.success, first.message);
+                Assert.IsNotNull(first.ghost);
+                Assert.AreSame(anchor.transform, first.ghost.transform.parent.parent);
+                Assert.AreEqual(ObjectGhostPreviewService.GhostRootName, first.ghost.transform.parent.name);
+                Assert.That(Vector3.Distance(localPosition, first.ghost.transform.localPosition), Is.LessThan(0.0001f));
+                Assert.That(Vector3.Distance(worldScale, first.ghost.transform.lossyScale), Is.LessThan(0.0001f));
+
+                var handRoot = new GameObject(HandGhostPreviewService.GhostsRootName);
+                handRoot.transform.SetParent(first.ghost.transform, false);
+
+                var second = RuntimeObjectGhostPersistenceService.RestoreInEditMode(
+                    anchor,
+                    prefabPath,
+                    "RuntimeMeter_ObjectGhost",
+                    localPosition + Vector3.one,
+                    localRotation,
+                    worldScale);
+
+                Assert.IsTrue(second.success, second.message);
+                Assert.AreSame(first.ghost, second.ghost);
+                Assert.AreSame(handRoot.transform, second.ghost.transform.Find(HandGhostPreviewService.GhostsRootName));
+                Assert.AreEqual(1, second.ghost.transform.parent.childCount);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(prefabPath);
+                AssetDatabase.Refresh();
+            }
+        }
+
+        [Test]
+        public void RuntimeGhostAnchorLocator_RestoresOrdinarySceneObjectWithoutGrabComponent()
+        {
+            EnsureObjectGhostOutputFolder();
+            var scenePath = "Assets/VRHandPoseToolOutput/RuntimeGhostAnchorLocatorTest.unity";
+            var anchor = new GameObject("RuntimeGhostAnchor");
+            EditorSceneManager.SaveScene(anchor.scene, scenePath);
+
+            try
+            {
+                Assert.IsTrue(
+                    HandSceneObjectLocator.TryCapture(
+                        anchor.transform,
+                        HandSide.Right,
+                        SceneObjectLocatorRole.RuntimeGhostAnchor,
+                        out var locator,
+                        out var captureError),
+                    captureError);
+
+                var resolved = HandSceneObjectLocator.Resolve(
+                    locator,
+                    HandSide.Right,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor,
+                    allowPlaybackFinderFallback: false);
+
+                Assert.IsTrue(resolved.success, resolved.message);
+                Assert.AreSame(anchor.transform, resolved.transform);
+                Assert.IsNull(anchor.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>());
+            }
+            finally
+            {
+                HandSceneObjectLocator.ClearStored(
+                    HandSide.Right,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor);
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(scenePath);
+                AssetDatabase.Refresh();
+            }
+        }
+
+        [Test]
+        public void RuntimeObjectGhostPrefabPath_RemovesUnityCloneSuffix()
+        {
+            Assert.AreEqual(
+                "Assets/VRHandPoseToolOutput/ObjectGhosts/RuntimeMeter_ObjectGhost.prefab",
+                RuntimeObjectGhostPersistenceService.GetPrefabPath("RuntimeMeter(Clone)"));
+        }
+
+        static void EnsureObjectGhostOutputFolder()
+        {
+            const string root = "Assets/VRHandPoseToolOutput";
+            if (!AssetDatabase.IsValidFolder(root))
+                AssetDatabase.CreateFolder("Assets", "VRHandPoseToolOutput");
+            if (!AssetDatabase.IsValidFolder(RuntimeObjectGhostPersistenceService.PrefabFolder))
+                AssetDatabase.CreateFolder(root, "ObjectGhosts");
+        }
+
         static GameObject CreateVisualObject(string name)
         {
             var gameObject = new GameObject(name);
