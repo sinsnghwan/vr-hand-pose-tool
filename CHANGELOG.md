@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 - 2026-09-01
+
+- 물체별 잡기 자세에 `Scene 손 직접 지정` 촬영 방식을 추가
+- 다른 프로젝트에서 가져온 임의의 Skinned Hand Rig를 Edit Mode에서 손별로 지정 가능
+- 지정한 Scene 손의 현재 포즈를 Record로 저장하고 Attach·Binding·Ghost를 한 번에 생성
+- XR Tracking Hand와 패키지 생성 Playback Hand 없이도 Scene 손 Ghost 제작 가능
+
 ## 0.3.0 - 2026-08-07
 
 - 2차 물체 전용 Grab Pose에서 Left/Right 선택 반복을 제거

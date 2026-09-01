@@ -64,6 +64,94 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
+        public void SceneHandReadiness_AcceptsImportedSkinnedRig_InEditMode()
+        {
+            var target = CreateGameObject("SceneHandReadinessTarget");
+            target.AddComponent<XRGrabInteractable>();
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+
+            var readiness = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(
+                HandSide.Right,
+                right.transform,
+                target);
+
+            Assert.IsTrue(readiness.canCapture, string.Join(" / ", readiness.blockers));
+            Assert.AreSame(right.transform, readiness.playbackHandRoot);
+            Assert.AreEqual(HandSkeletonCatalog.RequiredBoneCount, readiness.boneCount);
+        }
+
+        [Test]
+        public void SceneHandWorkflow_CapturesPoseAndCreatesGhost_InEditMode()
+        {
+            const string targetName = "SceneHandWorkflowTarget";
+            var target = CreateGameObject(targetName);
+            target.AddComponent<XRGrabInteractable>();
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+            right.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh.bounds =
+                new Bounds(Vector3.zero, Vector3.one * 0.1f);
+            right.transform.SetPositionAndRotation(
+                new Vector3(0.2f, 0.1f, -0.05f),
+                Quaternion.Euler(10f, 20f, 30f));
+
+            var workflow = new HandPoseWorkflow();
+            workflow.SetMode(HandPoseWorkflowMode.ObjectGrabPose);
+
+            HandGrabPoseRecord savedRecord = null;
+            try
+            {
+                var success = workflow.Capture(
+                    HandCaptureSelection.Right,
+                    leftTracking: null,
+                    rightTracking: null,
+                    target: target,
+                    leftPlayback: null,
+                    rightPlayback: null,
+                    leftGripAction: null,
+                    rightGripAction: null,
+                    objectGrabCaptureSource: HandObjectGrabCaptureSource.SceneHands,
+                    leftSceneHand: null,
+                    rightSceneHand: right.transform);
+
+                Assert.IsTrue(success, workflow.Message);
+                Assert.AreEqual(HandPoseWorkflowPhase.Completed, workflow.Phase);
+
+                var binding = target.GetComponent<HandGrabPoseBinding>();
+                Assert.IsNotNull(binding);
+                savedRecord = binding.RightRecord;
+                Assert.IsNotNull(savedRecord);
+                Assert.AreEqual(
+                    HandGrabPoseCaptureService.CaptureSourceSceneHand,
+                    savedRecord.CaptureSource);
+
+                var marker = target.GetComponentInChildren<HandGhostPreviewMarker>(true);
+                Assert.IsNotNull(marker, "지정한 Scene 손으로 생성한 Ghost가 Target 아래에 있어야 합니다.");
+            }
+            finally
+            {
+                if (savedRecord != null)
+                {
+                    var recordPath = AssetDatabase.GetAssetPath(savedRecord);
+                    if (!string.IsNullOrEmpty(recordPath))
+                        AssetDatabase.DeleteAsset(recordPath);
+                }
+                else
+                {
+                    var defaultRecordPath =
+                        $"{HandGrabPoseRecordFactory.OutputFolder}/{targetName}_Right_GrabPose.asset";
+                    if (AssetDatabase.LoadAssetAtPath<HandGrabPoseRecord>(defaultRecordPath) != null)
+                        AssetDatabase.DeleteAsset(defaultRecordPath);
+                }
+
+                var ghostPrefabPath = HandGhostPreviewService.GetGhostPrefabPath(
+                    targetName,
+                    HandSide.Right);
+                if (AssetDatabase.LoadAssetAtPath<GameObject>(ghostPrefabPath) != null)
+                    AssetDatabase.DeleteAsset(ghostPrefabPath);
+                AssetDatabase.Refresh();
+            }
+        }
+
+        [Test]
         public void PlaybackResolver_RejectsRuntimeCloneTrackingHandAndGhost()
         {
             var clone = CreateValidHandHierarchy(null, HandSide.Right, "RightHand(Clone)");

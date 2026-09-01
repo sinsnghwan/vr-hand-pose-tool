@@ -16,11 +16,23 @@
 
 ## 2차 물체 전용 Grab Pose
 
+### XR 추적 손 사용
+
 1. `2차 · 물체 전용 잡기 자세 만들기`를 선택합니다.
-2. Target Grab Object를 지정하고 Play Mode를 실행합니다.
-3. 물체를 잡을 자세로 손을 놓은 뒤 `현재 보이는 손 Pose 저장`을 누릅니다.
+2. `촬영 손 종류`에서 `XR 추적 손`을 선택합니다.
+3. Target Grab Object를 지정하고 Play Mode를 실행합니다.
+4. 물체를 잡을 자세로 손을 놓은 뒤 해당 손의 `촬영`을 누릅니다.
    - 양손이 추적되면 Left/Right를 같은 프레임에 함께 저장합니다.
    - 한 손만 추적되면 해당 손만 저장합니다.
-4. Play Mode를 종료하면 캡처된 모든 손의 Attach와 Binding이 함께 적용됩니다.
-5. `캡처된 손 Ghost 한 번에 생성`을 누릅니다.
-6. 개별 손만 다시 작업해야 할 때만 각 단계의 `고급: 손별` 메뉴를 사용합니다.
+5. Play Mode를 종료하면 캡처된 손의 Attach·Binding·Ghost가 적용됩니다.
+
+### 다른 프로젝트에서 가져온 Scene 손 사용
+
+1. 사용할 손 Prefab과 Mesh·Material·Rig 의존 파일을 현재 프로젝트로 가져옵니다.
+2. 손을 현재 Scene에 배치하고 물체를 잡는 자세로 만듭니다.
+3. `촬영 손 종류`에서 `Scene 손 직접 지정`을 선택합니다.
+4. `왼손 Scene Root` 또는 `오른손 Scene Root`에 손 모델의 최상위 Root를 지정합니다.
+5. Play Mode를 실행하지 않은 상태에서 해당 손의 `촬영`을 누릅니다.
+6. 현재 손 포즈 Record, Attach, Binding과 같은 손 모델의 Ghost가 즉시 생성됩니다.
+
+손 Root 아래에는 `SkinnedMeshRenderer`가 있어야 하며, Renderer가 사용하는 모든 bone은 지정한 Root 아래에 있어야 합니다.

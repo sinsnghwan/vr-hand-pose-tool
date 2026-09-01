@@ -17,7 +17,10 @@ namespace VRHandPoseTool.Editor
         [SerializeField] Transform m_RightTracking;
         [SerializeField] Transform m_LeftPlayback;
         [SerializeField] Transform m_RightPlayback;
+        [SerializeField] Transform m_LeftSceneHand;
+        [SerializeField] Transform m_RightSceneHand;
         [SerializeField] GameObject m_Target;
+        [SerializeField] HandObjectGrabCaptureSource m_ObjectGrabCaptureSource;
         [SerializeField] InputActionReference m_LeftGripAction;
         [SerializeField] InputActionReference m_RightGripAction;
         [SerializeField] bool m_Advanced;
@@ -173,7 +176,8 @@ namespace VRHandPoseTool.Editor
             m_LastSelection = selection;
             m_HasLastSelection = true;
             m_Workflow.Capture(selection, m_LeftTracking, m_RightTracking, m_Target,
-                m_LeftPlayback, m_RightPlayback, m_LeftGripAction, m_RightGripAction);
+                m_LeftPlayback, m_RightPlayback, m_LeftGripAction, m_RightGripAction,
+                m_ObjectGrabCaptureSource, m_LeftSceneHand, m_RightSceneHand);
             Repaint();
         }
 
@@ -267,8 +271,70 @@ namespace VRHandPoseTool.Editor
                 SetTarget(Selection.activeGameObject);
 
             EditorGUILayout.LabelField(m_Target == null ? "대상: 선택되지 않음" : $"대상: {m_Target.name}");
+            DrawObjectGrabCaptureSource();
             EditorGUILayout.LabelField($"적용 손: {HandPoseCaptureWindowText.SelectionLabel(CurrentSelection)}");
             EditorGUILayout.LabelField("촬영 후 포즈·잡기 위치·고스트가 자동 적용됩니다.", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void DrawObjectGrabCaptureSource()
+        {
+            EditorGUI.BeginChangeCheck();
+            var source = (HandObjectGrabCaptureSource)EditorGUILayout.Popup(
+                "촬영 손 종류",
+                (int)m_ObjectGrabCaptureSource,
+                new[] { "XR 추적 손", "Scene 손 직접 지정" });
+            if (EditorGUI.EndChangeCheck())
+            {
+                CancelScheduled("촬영 손 종류가 변경되어 예약 촬영을 취소했습니다.");
+                m_ObjectGrabCaptureSource = source;
+                m_Workflow.Reset(source == HandObjectGrabCaptureSource.SceneHands
+                    ? "Scene 손을 지정하고 현재 포즈를 촬영하세요."
+                    : "Play Mode에서 XR 추적 손으로 잡기 Pose를 만든 뒤 촬영하세요.");
+            }
+
+            if (m_ObjectGrabCaptureSource != HandObjectGrabCaptureSource.SceneHands)
+            {
+                EditorGUILayout.LabelField(
+                    "Play Mode에서 실제 손 추적 결과를 촬영합니다.",
+                    EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+
+            EditorGUILayout.HelpBox(
+                "다른 프로젝트에서 가져온 손을 현재 Scene에 배치하고 물체를 잡는 자세로 만든 뒤, " +
+                "손 모델의 최상위 Root를 지정하세요. Play Mode는 실행하지 않습니다.",
+                MessageType.Info);
+
+            EditorGUI.BeginChangeCheck();
+            var left = (Transform)EditorGUILayout.ObjectField(
+                "왼손 Scene Root", m_LeftSceneHand, typeof(Transform), true);
+            var right = (Transform)EditorGUILayout.ObjectField(
+                "오른손 Scene Root", m_RightSceneHand, typeof(Transform), true);
+            if (EditorGUI.EndChangeCheck())
+            {
+                m_LeftSceneHand = left;
+                m_RightSceneHand = right;
+                m_Workflow.Reset("지정한 Scene 손의 현재 포즈를 촬영할 준비가 되었습니다.");
+            }
+
+            DrawSceneHandReadiness("왼손", HandSide.Left, m_LeftSceneHand);
+            DrawSceneHandReadiness("오른손", HandSide.Right, m_RightSceneHand);
+        }
+
+        void DrawSceneHandReadiness(string label, HandSide handSide, Transform handRoot)
+        {
+            if (handRoot == null)
+                return;
+
+            var readiness = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(
+                handSide,
+                handRoot,
+                m_Target);
+            EditorGUILayout.LabelField(
+                readiness.canCapture
+                    ? $"{label}: 촬영 가능 · {readiness.boneCount}개 bone · {handRoot.name}"
+                    : $"{label}: 확인 필요 · {string.Join(" / ", readiness.blockers)}",
+                EditorStyles.wordWrappedMiniLabel);
         }
 
         void SetTarget(GameObject target)
@@ -289,8 +355,19 @@ namespace VRHandPoseTool.Editor
         {
             var status = HandPoseCaptureWindowText.BuildStatus(
                 m_Mode, m_Workflow.Phase, CurrentSelection,
-                m_Scheduler, EditorApplication.timeSinceStartup, m_Target);
+                m_Scheduler, EditorApplication.timeSinceStartup, m_Target,
+                m_ObjectGrabCaptureSource);
             EditorGUILayout.HelpBox(status.message, status.messageType);
+
+            if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose
+                && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+            {
+                EditorGUILayout.LabelField(
+                    "Scene 손 직접 촬영은 XR Hands 촬영 환경이나 Playback Hand 자동 설정이 필요하지 않습니다.",
+                    EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+
             if (GUILayout.Button("촬영 환경 자동 설정", GUILayout.Height(30f)))
                 ConfirmAndRunEnvironmentSetup();
             EditorGUILayout.LabelField(

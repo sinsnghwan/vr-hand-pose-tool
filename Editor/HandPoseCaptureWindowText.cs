@@ -58,7 +58,8 @@ namespace VRHandPoseTool.Editor
             HandCaptureSelection? selection,
             HandCaptureShortcutScheduler scheduler,
             double now,
-            GameObject target)
+            GameObject target,
+            HandObjectGrabCaptureSource objectGrabCaptureSource = HandObjectGrabCaptureSource.TrackingHands)
         {
             if (scheduler != null && scheduler.IsPending)
             {
@@ -89,6 +90,13 @@ namespace VRHandPoseTool.Editor
             {
                 if (mode == HandPoseWorkflowMode.ObjectGrabPose && target == null)
                     return new Status("대기 · 잡기 자세를 적용할 물체를 선택하세요.", MessageType.Info);
+                if (mode == HandPoseWorkflowMode.ObjectGrabPose
+                    && objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)
+                {
+                    return new Status(
+                        "대기 · Scene 손 Root를 지정하고 물체를 잡는 자세로 만든 뒤 해당 손의 촬영 버튼을 누르세요.",
+                        MessageType.Info);
+                }
                 return new Status(
                     mode == HandPoseWorkflowMode.BasicOpenGrip
                         ? "대기 · Play Mode를 시작하면 손을 자동으로 찾습니다."

@@ -10,6 +10,7 @@ namespace VRHandPoseTool.Editor
 {
     public enum HandPoseWorkflowMode { BasicOpenGrip, ObjectGrabPose }
     public enum HandPoseWorkflowPhase { Idle, AwaitingOpen, AwaitingGrip, Applying, Completed, Failed }
+    public enum HandObjectGrabCaptureSource { TrackingHands, SceneHands }
 
     /// <summary>단일 화면에서 사용하는 캡처 세션과 자동 후처리 실행기.</summary>
     public sealed class HandPoseWorkflow
@@ -75,13 +76,28 @@ namespace VRHandPoseTool.Editor
             Transform leftPlayback,
             Transform rightPlayback,
             InputActionReference leftGripAction,
-            InputActionReference rightGripAction)
+            InputActionReference rightGripAction,
+            HandObjectGrabCaptureSource objectGrabCaptureSource = HandObjectGrabCaptureSource.TrackingHands,
+            Transform leftSceneHand = null,
+            Transform rightSceneHand = null)
         {
             if (!CanUseSelection(selection, out var reason)) return Fail(reason);
-            if (!EditorApplication.isPlaying) return Fail("촬영은 Play Mode에서만 가능합니다.");
-            return Mode == HandPoseWorkflowMode.BasicOpenGrip
-                ? CaptureMode1(selection, leftTracking, rightTracking, leftPlayback, rightPlayback, leftGripAction, rightGripAction)
-                : CaptureMode2(selection, leftTracking, rightTracking, target);
+            if (Mode == HandPoseWorkflowMode.BasicOpenGrip)
+            {
+                if (!EditorApplication.isPlaying) return Fail("촬영은 Play Mode에서만 가능합니다.");
+                return CaptureMode1(
+                    selection,
+                    leftTracking,
+                    rightTracking,
+                    leftPlayback,
+                    rightPlayback,
+                    leftGripAction,
+                    rightGripAction);
+            }
+
+            return objectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands
+                ? CaptureMode2FromSceneHands(selection, leftSceneHand, rightSceneHand, target)
+                : CaptureMode2FromTrackingHands(selection, leftTracking, rightTracking, target);
         }
 
         bool CaptureMode1(
@@ -157,8 +173,14 @@ namespace VRHandPoseTool.Editor
             return true;
         }
 
-        bool CaptureMode2(HandCaptureSelection selection, Transform left, Transform right, GameObject target)
+        bool CaptureMode2FromTrackingHands(
+            HandCaptureSelection selection,
+            Transform left,
+            Transform right,
+            GameObject target)
         {
+            if (!EditorApplication.isPlaying)
+                return Fail("XR 추적 손 촬영은 Play Mode에서만 가능합니다.");
             if (target == null) return Fail("Target을 선택하세요.");
             var sides = HandCaptureSelectionPolicy.GetSides(selection);
             var roots = new Dictionary<HandSide, Transform> { [HandSide.Left] = left, [HandSide.Right] = right };
@@ -178,6 +200,68 @@ namespace VRHandPoseTool.Editor
             foreach (var pair in newRecords) m_Records[pair.Key] = pair.Value;
             Phase = HandPoseWorkflowPhase.Completed;
             Message = $"{selection} Record 저장 완료. Play 종료 후 Attach/Binding/Ghost를 자동 적용합니다.";
+            return true;
+        }
+
+        bool CaptureMode2FromSceneHands(
+            HandCaptureSelection selection,
+            Transform left,
+            Transform right,
+            GameObject target)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                return Fail("Scene 손 직접 촬영은 Play Mode를 종료한 Edit Mode에서 실행하세요.");
+            if (target == null) return Fail("Target을 선택하세요.");
+
+            var sides = HandCaptureSelectionPolicy.GetSides(selection);
+            var roots = new Dictionary<HandSide, Transform>
+            {
+                [HandSide.Left] = left,
+                [HandSide.Right] = right,
+            };
+
+            foreach (var side in sides)
+            {
+                var ready = HandGrabPoseCaptureService.EvaluateSceneHandReadiness(side, roots[side], target);
+                if (!ready.canCapture)
+                    return Fail($"{side} Scene 손 촬영 준비 실패: {string.Join(" / ", ready.blockers)}");
+            }
+
+            var completed = new List<string>();
+            foreach (var side in sides)
+            {
+                var captured = HandGrabPoseCaptureService.CaptureAndSaveFromSceneHand(side, roots[side], target);
+                if (!captured.success)
+                    return Fail($"{side} Scene 손 촬영 실패: {captured.message}");
+
+                var record = captured.saveResult.asset;
+                if (!HandGrabPosePendingApplyBridge.TryApplyRecordToTargetNow(
+                        target,
+                        side,
+                        record,
+                        requireExactTargetMatch: true,
+                        out var applyMessage))
+                {
+                    return Fail($"{side} Scene 손 Record 적용 실패: {applyMessage}");
+                }
+
+                var ghost = HandGhostPreviewService.CreateOrUpdateGhostFromRecord(
+                    target,
+                    roots[side],
+                    record,
+                    HandGhostAppearanceSettings.Default,
+                    side);
+                if (!ghost.success)
+                    return Fail($"{side} Scene 손 Ghost 생성 실패: {ghost.message}");
+
+                completed.Add($"{HandSideUtility.GetLabel(side)} {roots[side].name}");
+            }
+
+            Phase = HandPoseWorkflowPhase.Completed;
+            SessionSelection = selection;
+            Message =
+                $"Scene 손 직접 촬영 완료: {string.Join(", ", completed)}\n" +
+                "현재 포즈 저장, Binding/Attach 적용, Ghost 생성까지 완료했습니다.";
             return true;
         }
 

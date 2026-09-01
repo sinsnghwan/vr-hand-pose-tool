@@ -11,7 +11,8 @@ using VRHandPoseTool;
 namespace VRHandPoseTool.Editor
 {
     /// <summary>
-    /// Play Mode에서 손 모양(26본)을 HandGrabPoseRecord로 캡처합니다.
+    /// Tracking Hand, Playback Hand 또는 Edit Mode Scene Hand의 현재 손 모양을
+    /// HandGrabPoseRecord로 캡처합니다.
     /// <para>Tracking Hand 캡처: <see cref="EvaluateTrackingReadiness"/> / <see cref="CaptureAndSaveFromTrackingHand"/> 사용.</para>
     /// <para>Playback Hand 캡처(Controller): <see cref="EvaluateReadiness(HandSide,Transform,GameObject)"/> 사용.</para>
     /// </summary>
@@ -19,6 +20,7 @@ namespace VRHandPoseTool.Editor
     {
         public const string CaptureSourcePlaybackHand = "PlaybackHand";
         public const string CaptureSourceTrackingHand = "TrackingHand";
+        public const string CaptureSourceSceneHand = "SceneHand";
 
         public struct Readiness
         {
@@ -63,7 +65,41 @@ namespace VRHandPoseTool.Editor
             Transform playbackHandRoot,
             GameObject targetObject)
         {
-            var sideLabel = HandSideUtility.GetLabel(handSide);
+            return EvaluateDirectHandReadiness(
+                handSide,
+                playbackHandRoot,
+                targetObject,
+                requirePlayMode: true,
+                requireEditModeSceneHand: false,
+                rootLabel: "Playback Hand Root");
+        }
+
+        /// <summary>
+        /// 현재 Scene에 배치된 임의의 Skinned Hand Rig를 Edit Mode에서 직접 촬영할 수 있는지 평가합니다.
+        /// XR Hand Subsystem이나 이 패키지가 생성한 Playback Hand를 요구하지 않습니다.
+        /// </summary>
+        public static Readiness EvaluateSceneHandReadiness(
+            HandSide handSide,
+            Transform sceneHandRoot,
+            GameObject targetObject)
+        {
+            return EvaluateDirectHandReadiness(
+                handSide,
+                sceneHandRoot,
+                targetObject,
+                requirePlayMode: false,
+                requireEditModeSceneHand: true,
+                rootLabel: "Scene Hand Root");
+        }
+
+        static Readiness EvaluateDirectHandReadiness(
+            HandSide handSide,
+            Transform handRoot,
+            GameObject targetObject,
+            bool requirePlayMode,
+            bool requireEditModeSceneHand,
+            string rootLabel)
+        {
             var readiness = new Readiness
             {
                 handSide = handSide,
@@ -73,23 +109,32 @@ namespace VRHandPoseTool.Editor
             };
 
             readiness.isPlaying = EditorApplication.isPlaying;
-            if (!readiness.isPlaying)
+            if (requirePlayMode && !readiness.isPlaying)
                 readiness.blockers.Add("Play Mode가 아닙니다.");
+            if (requireEditModeSceneHand && EditorApplication.isPlayingOrWillChangePlaymode)
+                readiness.blockers.Add("Scene 손 직접 촬영은 Play Mode를 종료한 Edit Mode에서 실행하세요.");
 
-            if (playbackHandRoot == null)
+            if (handRoot == null)
             {
-                readiness.blockers.Add("Playback Hand Root가 지정되지 않았습니다.");
+                readiness.blockers.Add($"{rootLabel}가 지정되지 않았습니다.");
             }
             else
             {
-                readiness.playbackHandRoot = playbackHandRoot;
-                readiness.playbackHandPath = HandPoseCaptureService.GetHierarchyPath(playbackHandRoot);
+                readiness.playbackHandRoot = handRoot;
+                readiness.playbackHandPath = HandPoseCaptureService.GetHierarchyPath(handRoot);
 
-                var rig = HandSkinnedRigPoseCapture.Capture(playbackHandRoot);
+                var rig = HandSkinnedRigPoseCapture.Capture(handRoot);
                 readiness.boneCount = rig.bones?.Count ?? 0;
                 readiness.expectedBoneCount = readiness.boneCount;
                 if (!rig.success)
                     readiness.blockers.Add(rig.message);
+
+                if (requireEditModeSceneHand)
+                {
+                    var validation = HandMode2PlaybackHandResolver.ValidateManualRoot(handRoot, handSide);
+                    if (!validation.success)
+                        readiness.blockers.Add(validation.message);
+                }
             }
 
             if (targetObject == null)
@@ -117,13 +162,53 @@ namespace VRHandPoseTool.Editor
             Transform playbackHandRoot,
             GameObject targetObject)
         {
+            return CaptureAndSaveDirectHand(
+                handSide,
+                playbackHandRoot,
+                targetObject,
+                EvaluateReadiness(handSide, playbackHandRoot, targetObject),
+                CaptureSourcePlaybackHand,
+                "HandPose",
+                "Playback Hand",
+                useHandRootAsAttach: false);
+        }
+
+        /// <summary>
+        /// 다른 프로젝트에서 가져온 손을 포함해, 현재 Edit Mode Scene의 Skinned Hand Rig 포즈를
+        /// 그대로 Record Asset으로 저장합니다.
+        /// </summary>
+        public static CaptureResult CaptureAndSaveFromSceneHand(
+            HandSide handSide,
+            Transform sceneHandRoot,
+            GameObject targetObject)
+        {
+            return CaptureAndSaveDirectHand(
+                handSide,
+                sceneHandRoot,
+                targetObject,
+                EvaluateSceneHandReadiness(handSide, sceneHandRoot, targetObject),
+                CaptureSourceSceneHand,
+                "SceneHandPose",
+                "Scene Hand",
+                useHandRootAsAttach: true);
+        }
+
+        static CaptureResult CaptureAndSaveDirectHand(
+            HandSide handSide,
+            Transform handRoot,
+            GameObject targetObject,
+            Readiness readiness,
+            string captureSource,
+            string poseNameSuffix,
+            string sourceLabel,
+            bool useHandRootAsAttach)
+        {
             var result = new CaptureResult
             {
                 errors = new List<string>(),
                 warnings = new List<string>(),
             };
 
-            var readiness = EvaluateReadiness(handSide, playbackHandRoot, targetObject);
             result.warnings.AddRange(readiness.warnings);
 
             if (!readiness.canCapture)
@@ -134,11 +219,7 @@ namespace VRHandPoseTool.Editor
             }
 
             var targetTransform = readiness.targetGrab.transform;
-            var handRoot = readiness.playbackHandRoot;
-
-            var attachPoint = readiness.targetGrab.attachTransform != null
-                ? readiness.targetGrab.attachTransform
-                : targetTransform;
+            handRoot = readiness.playbackHandRoot;
 
             if (!TryCapturePlaybackBones(handRoot, handSide, out var bones, out var boneError, out var boneWarnings))
             {
@@ -151,12 +232,23 @@ namespace VRHandPoseTool.Editor
             result.boneCount = bones.Count;
 
             var handRelative = HandPoseTargetSpace.ComputeRelativePose(handRoot, targetTransform);
-            var attachRelative = HandPoseTargetSpace.ComputeRelativePose(attachPoint, targetTransform);
-            var attachToHandPosition = attachPoint.InverseTransformPoint(handRoot.position);
-            var attachToHandRotation = Quaternion.Inverse(attachPoint.rotation) * handRoot.rotation;
+            var attachPoint = useHandRootAsAttach
+                ? handRoot
+                : readiness.targetGrab.attachTransform != null
+                    ? readiness.targetGrab.attachTransform
+                    : targetTransform;
+            var attachRelative = useHandRootAsAttach
+                ? handRelative
+                : HandPoseTargetSpace.ComputeRelativePose(attachPoint, targetTransform);
+            var attachToHandPosition = useHandRootAsAttach
+                ? Vector3.zero
+                : attachPoint.InverseTransformPoint(handRoot.position);
+            var attachToHandRotation = useHandRootAsAttach
+                ? Quaternion.identity
+                : Quaternion.Inverse(attachPoint.rotation) * handRoot.rotation;
 
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
-            var poseName = $"{targetObject.name}_{sideLabel}_HandPose";
+            var poseName = $"{targetObject.name}_{sideLabel}_{poseNameSuffix}";
 
             var targetIdentity = CaptureTargetIdentity(targetObject);
             var record = ScriptableObject.CreateInstance<HandGrabPoseRecord>();
@@ -164,7 +256,7 @@ namespace VRHandPoseTool.Editor
             {
                 poseName = poseName,
                 handSide = handSide,
-                captureSource = CaptureSourcePlaybackHand,
+                captureSource = captureSource,
                 capturedAtUtc = DateTime.UtcNow.ToString("o"),
                 sourceHandRootName = handRoot.name,
                 targetObjectName = targetObject.name,
@@ -224,8 +316,8 @@ namespace VRHandPoseTool.Editor
             result.success = true;
             var summary = new StringBuilder();
             summary.AppendLine(saveResult.message);
-            summary.AppendLine($"Bone {result.boneCount} (Playback Hand, {HandSideUtility.GetBonePrefix(handSide)}*)");
-            summary.AppendLine("captureSource=PlaybackHand · capturedWhileGrabbed=false");
+            summary.AppendLine($"Bone {result.boneCount} ({sourceLabel})");
+            summary.AppendLine($"captureSource={captureSource} · capturedWhileGrabbed=false");
 
             if (result.warnings.Count > 0)
             {
