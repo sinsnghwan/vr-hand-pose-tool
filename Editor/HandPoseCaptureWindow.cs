@@ -383,10 +383,10 @@ namespace VRHandPoseTool.Editor
                 MessageType.Info);
 
             EditorGUILayout.Space(6f);
-            EditorGUILayout.LabelField("Play 후 사라지는 물체", EditorStyles.miniBoldLabel);
+            EditorGUILayout.LabelField("런타임 생성 물체", EditorStyles.miniBoldLabel);
             EditorGUI.BeginChangeCheck();
             var runtimeGhostAnchor = (GameObject)EditorGUILayout.ObjectField(
-                "Ghost 저장 부모",
+                "런타임 물체 탐색 부모",
                 m_RuntimeObjectGhostAnchor,
                 typeof(GameObject),
                 true);
@@ -395,11 +395,12 @@ namespace VRHandPoseTool.Editor
 
             EditorGUILayout.HelpBox(
                 m_RuntimeObjectGhostAnchor == null
-                    ? "측정기처럼 Play Mode에서 생성되고 종료하면 사라지는 물체라면, " +
-                      "여기에 측정기 생성 기준이 되는 Scene Anchor를 지정하세요. " +
+                    ? "Play Mode에서 생성되거나 활성화되는 Grab 물체라면, " +
+                      "그 물체가 생성되는 영구 Scene 부모를 지정하세요. " +
                       "일반 Scene 물체라면 비워 두세요."
-                    : $"{m_RuntimeObjectGhostAnchor.name} 아래에 '물체 Object Ghost → 손 Ghost'를 함께 남깁니다. " +
-                      "Play 중 실제 물체가 Anchor 아래에 하나면 자동 감지하며, 아니면 실제 물체를 선택하고 위 버튼을 누르세요.",
+                    : $"{m_RuntimeObjectGhostAnchor.name} 아래에 나타나는 실제 Grab 물체를 찾아 손 Ghost를 자식으로 연결합니다. " +
+                      "실제 물체가 숨겨지거나 제거되면 손 Ghost도 함께 숨겨지거나 제거됩니다. " +
+                      "Play 중 후보가 하나면 자동 감지하며, 여러 개면 실제 물체를 선택하고 촬영하세요.",
                 m_RuntimeObjectGhostAnchor == null ? MessageType.None : MessageType.Info);
             if (!string.IsNullOrWhiteSpace(m_RuntimeObjectGhostStatus))
                 EditorGUILayout.LabelField(m_RuntimeObjectGhostStatus, EditorStyles.wordWrappedMiniLabel);
@@ -608,7 +609,7 @@ namespace VRHandPoseTool.Editor
             CacheRuntimeObjectGhostAnchorLocators();
             m_Workflow.Reset(anchor == null
                 ? "일반 Scene 물체 촬영 방식으로 설정했습니다."
-                : "Ghost 저장 부모를 지정했습니다. Play Mode에서 실제 물체가 생성되면 자동 감지합니다.");
+                : "런타임 물체 탐색 부모를 지정했습니다. Play Mode에서 실제 물체가 생성되면 자동 감지합니다.");
         }
 
         void CacheRuntimeObjectGhostAnchorLocators(bool preserveExistingOnFailure = false)
@@ -640,7 +641,7 @@ namespace VRHandPoseTool.Editor
                             SceneObjectLocatorRole.RuntimeGhostAnchor,
                             out _)))
                 {
-                    return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor는 기존 저장 정보를 사용합니다.";
+                    return $"{HandSideUtility.GetLabel(handSide)} 탐색 부모는 기존 저장 정보를 사용합니다.";
                 }
 
                 locatorJson = string.Empty;
@@ -659,10 +660,10 @@ namespace VRHandPoseTool.Editor
             {
                 if (preserveExistingOnFailure
                     && HandSceneObjectLocator.FromJson(locatorJson) != null)
-                    return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor는 기존 저장 정보를 사용합니다.";
+                    return $"{HandSideUtility.GetLabel(handSide)} 탐색 부모는 기존 저장 정보를 사용합니다.";
 
                 locatorJson = string.Empty;
-                return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor 저장 실패: {errorMessage}";
+                return $"{HandSideUtility.GetLabel(handSide)} 탐색 부모 저장 실패: {errorMessage}";
             }
 
             HandSceneObjectLocator.Store(
@@ -670,7 +671,7 @@ namespace VRHandPoseTool.Editor
                 SceneObjectLocatorRole.RuntimeGhostAnchor,
                 locator);
             locatorJson = HandSceneObjectLocator.ToJson(locator);
-            return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor 준비 완료: {m_RuntimeObjectGhostAnchor.name}";
+            return $"{HandSideUtility.GetLabel(handSide)} 탐색 부모 준비 완료: {m_RuntimeObjectGhostAnchor.name}";
         }
 
         void RestoreRuntimeObjectGhostAnchorReference()
@@ -692,12 +693,12 @@ namespace VRHandPoseTool.Editor
             if (!resolved.success || resolved.transform == null)
             {
                 m_RuntimeObjectGhostAnchor = null;
-                m_RuntimeObjectGhostStatus = "Ghost 저장 부모 복원 실패: " + resolved.message;
+                m_RuntimeObjectGhostStatus = "런타임 물체 탐색 부모 복원 실패: " + resolved.message;
                 return;
             }
 
             m_RuntimeObjectGhostAnchor = resolved.transform.gameObject;
-            m_RuntimeObjectGhostStatus = "Ghost 저장 부모 연결됨: " + m_RuntimeObjectGhostAnchor.name;
+            m_RuntimeObjectGhostStatus = "런타임 물체 탐색 부모 연결됨: " + m_RuntimeObjectGhostAnchor.name;
         }
 
         void TryAutoResolveRuntimeGrabTarget()

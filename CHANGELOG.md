@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.6 - 2026-09-01
+
+- 런타임 생성 물체의 시각 복제본을 Scene에 남기지 않고, 실제 `XRGrabInteractable`에 손 Ghost만 자식으로 연결합니다.
+- 실제 물체의 활성화·비활성화·삭제·재생성에 손 Ghost가 함께 반응합니다.
+- 런타임 연결 컴포넌트에서 손 Ghost 표시 여부와 색상을 설정할 수 있습니다.
+- 이전 캡처가 Scene에 남긴 동일 Target의 Object Ghost를 새 연결 적용 시 자동 정리합니다.
+- 특정 프로젝트의 오브젝트 명칭을 제거하고 UI를 범용적인 런타임 물체 용어로 정리했습니다.
+
 ## 0.3.5 - 2026-09-01
 
 - 생성되는 손 Ghost와 Object Ghost에 `Ghost Display Settings`를 자동 추가합니다.

@@ -100,7 +100,7 @@ namespace VRHandPoseTool.Editor
                 {
                     return new Status(
                         waitsForRuntimeObject
-                            ? "대기 · Scene 손과 Ghost 저장 부모를 확인한 뒤 Play Mode를 시작하세요. 실제 물체는 Play 중 감지합니다."
+                            ? "대기 · Scene 손과 런타임 물체 탐색 부모를 확인한 뒤 Play Mode를 시작하세요. 실제 물체는 Play 중 감지합니다."
                             : "대기 · Scene 손 Root를 지정한 뒤 Play Mode를 시작하세요.",
                         MessageType.Info);
                 }

@@ -244,6 +244,33 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
+        public void RemoveRestoredRuntimeGhost_RemovesOnlyMatchingLegacyObjectGhost()
+        {
+            var anchor = new GameObject("Runtime Anchor");
+            var container = new GameObject(ObjectGhostPreviewService.GhostRootName);
+            container.transform.SetParent(anchor.transform, false);
+            var legacyGhost = new GameObject("Runtime Tool_ObjectGhost");
+            legacyGhost.transform.SetParent(container.transform, false);
+            var unrelatedGhost = new GameObject("Other Tool_ObjectGhost");
+            unrelatedGhost.transform.SetParent(container.transform, false);
+
+            try
+            {
+                Assert.IsTrue(
+                    RuntimeObjectGhostPersistenceService.RemoveRestoredGhost(
+                        anchor,
+                        "Runtime Tool(Clone)"));
+                Assert.IsTrue(legacyGhost == null);
+                Assert.IsNotNull(unrelatedGhost);
+                Assert.AreSame(container.transform, unrelatedGhost.transform.parent);
+            }
+            finally
+            {
+                Object.DestroyImmediate(anchor);
+            }
+        }
+
+        [Test]
         public void RuntimeObjectGhostPrefabPath_RemovesUnityCloneSuffix()
         {
             Assert.AreEqual(

@@ -158,6 +158,61 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
+        public void RuntimeTargetSetup_LeavesOnlyAttachmentAndParentsGhostToRealTarget()
+        {
+            const string runtimeTargetName = "_VRHandPoseTool_Test_RuntimeInspectionTool";
+            var anchor = CreateGameObject("Runtime Spawn Anchor");
+            var recordTarget = CreateGameObject("Record Target");
+            var right = CreateValidHandHierarchy(null, HandSide.Right, "ImportedRightHand");
+            right.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh.bounds =
+                new Bounds(Vector3.zero, Vector3.one * 0.1f);
+            var record = CreateRecord(
+                recordTarget,
+                HandSide.Right,
+                includeTargetIdentity: false,
+                captureSource: HandGrabPoseCaptureService.CaptureSourceSceneHand);
+            var ghostPrefabPath = HandGhostPreviewService.GetGhostPrefabPath(
+                runtimeTargetName,
+                HandSide.Right);
+
+            try
+            {
+                var setup = RuntimeHandGhostAttachmentSetupService.CreateOrUpdate(
+                    anchor,
+                    runtimeTargetName,
+                    new[] { runtimeTargetName },
+                    new Vector3(0.2f, 0.3f, 0.4f),
+                    Quaternion.Euler(0f, 45f, 0f),
+                    Vector3.one,
+                    HandSide.Right,
+                    right.transform,
+                    record,
+                    HandGhostAppearanceSettings.Default);
+
+                Assert.IsTrue(setup.success, setup.message);
+                Assert.IsNotNull(setup.attachment);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(ghostPrefabPath));
+                Assert.IsNull(anchor.transform.Find(ObjectGhostPreviewService.GhostRootName));
+                Assert.IsNull(anchor.transform.Find(runtimeTargetName), "임시 Target이 Scene에 남으면 안 됩니다.");
+
+                var realTarget = CreateGameObject(runtimeTargetName + "(Clone)", anchor.transform);
+                realTarget.AddComponent<XRGrabInteractable>();
+                setup.attachment.RefreshAttachment();
+
+                Assert.IsNotNull(setup.attachment.SpawnedGhost);
+                Assert.AreSame(
+                    realTarget.transform,
+                    setup.attachment.SpawnedGhost.transform.parent.parent);
+            }
+            finally
+            {
+                if (AssetDatabase.LoadAssetAtPath<GameObject>(ghostPrefabPath) != null)
+                    AssetDatabase.DeleteAsset(ghostPrefabPath);
+                AssetDatabase.Refresh();
+            }
+        }
+
+        [Test]
         public void SceneHandWorkflow_DoesNotCaptureOutsidePlayMode()
         {
             var target = CreateGameObject("SceneHandWorkflowTarget");

@@ -381,7 +381,7 @@ namespace VRHandPoseTool.Editor
             {
                 result.errors.Add(saveResult.pendingApplyMessage);
                 result.message =
-                    "Record Asset은 저장했지만 런타임 물체/손 Ghost 복원 예약에 실패했습니다.\n" +
+                    "Record Asset은 저장했지만 런타임 물체의 손 Ghost 연결 예약에 실패했습니다.\n" +
                     saveResult.pendingApplyMessage;
                 return result;
             }
@@ -393,7 +393,7 @@ namespace VRHandPoseTool.Editor
             summary.AppendLine($"captureSource={captureSource} · capturedWhileGrabbed=false");
             if (pendingObjectGhostAnchor != null)
                 summary.AppendLine(
-                    $"Play 종료 후 {pendingObjectGhostAnchor.name} 아래에 물체 Object Ghost와 손 Ghost를 함께 복원합니다.");
+                    $"Play 종료 후 {pendingObjectGhostAnchor.name}에 실제 런타임 물체용 손 Ghost 연결 설정을 적용합니다.");
 
             if (result.warnings.Count > 0)
             {

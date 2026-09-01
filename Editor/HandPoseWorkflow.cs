@@ -263,7 +263,7 @@ namespace VRHandPoseTool.Editor
             Message =
                 $"{selection} Scene 손 Record 저장 완료. " +
                 (runtimeObjectGhostAnchor != null
-                    ? "Play Mode를 종료하면 물체 Object Ghost와 손 Ghost를 저장 부모 아래에 함께 복원합니다."
+                    ? "Play Mode를 종료하면 실제 런타임 물체에 손 Ghost를 연결하는 설정을 적용합니다."
                     : "Play Mode를 종료하면 Attach/Binding/Ghost를 자동 적용합니다.");
             return true;
         }

@@ -202,6 +202,36 @@ namespace VRHandPoseTool.Editor
             return $"{PrefabFolder}/{safeName}{ObjectGhostPreviewService.GhostSuffix}.prefab";
         }
 
+        /// <summary>
+        /// 이전 버전의 런타임 캡처가 Anchor 아래에 남긴 Object Ghost만 제거합니다.
+        /// Object Ghost Maker로 만든 다른 이름의 Ghost는 건드리지 않습니다.
+        /// </summary>
+        internal static bool RemoveRestoredGhost(GameObject persistentAnchor, string sourceName)
+        {
+            if (persistentAnchor == null)
+                return false;
+
+            var container = FindDirectChild(
+                persistentAnchor.transform,
+                ObjectGhostPreviewService.GhostRootName);
+            if (container == null)
+                return false;
+
+            var ghostName = RuntimeHandGhostAttachment.GetStableObjectName(sourceName)
+                + ObjectGhostPreviewService.GhostSuffix;
+            var ghost = FindDirectChild(container.transform, ghostName);
+            if (ghost == null)
+                return false;
+
+            Undo.DestroyObjectImmediate(ghost);
+            if (container.transform.childCount == 0)
+                Undo.DestroyObjectImmediate(container);
+
+            if (persistentAnchor.scene.IsValid())
+                EditorSceneManager.MarkSceneDirty(persistentAnchor.scene);
+            return true;
+        }
+
         static string GetStableSourceName(string sourceName)
         {
             var value = string.IsNullOrWhiteSpace(sourceName)

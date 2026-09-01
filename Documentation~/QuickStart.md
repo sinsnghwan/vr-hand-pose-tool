@@ -38,13 +38,14 @@
 
 손 Root 아래에는 `SkinnedMeshRenderer`가 있어야 하며, Renderer가 사용하는 모든 bone은 지정한 Root 아래에 있어야 합니다.
 
-### Play Mode 종료 시 사라지는 측정기 등에 Ghost 남기기
+### 런타임에 생성되는 물체에 손 Ghost 연결하기
 
 1. `촬영 손 종류`를 `Scene 손 직접 지정`으로 선택합니다.
-2. `Ghost 저장 부모`에 Play 종료 후에도 Scene에 남는 기준 오브젝트(예: `PreEntry_ItemRetrievalAnchor`)를 지정합니다.
-3. Play Mode를 시작합니다. 실제 측정기 아래에 `XRGrabInteractable`이 하나면 자동으로 감지됩니다.
-4. 자동 감지되지 않으면 Hierarchy에서 Play 중 실제 측정기를 선택하고 `Play 중 현재 선택한 실제 물체 사용`을 누릅니다.
+2. `런타임 물체 탐색 부모`에 Play 종료 후에도 Scene에 남고 실제 물체가 생성되는 상위 오브젝트를 지정합니다.
+3. Play Mode를 시작합니다. 지정한 부모 아래의 `XRGrabInteractable` 후보가 하나면 자동으로 감지됩니다.
+4. 자동 감지되지 않으면 Hierarchy에서 Play 중 실제 Grab 물체를 선택하고 `Play 중 현재 선택한 실제 물체 사용`을 누릅니다.
 5. Scene 손으로 잡는 자세를 만든 뒤 해당 손을 촬영하고 Play Mode를 종료합니다.
-6. 저장 부모 아래에 `VRHandPoseTool_ObjectGhosts/측정기_ObjectGhost/VRHandPoseTool_Ghosts/손_Ghost`가 생성됩니다.
+6. 탐색 부모에 `Runtime Hand Ghost Attachment`가 추가되고 손 Ghost Prefab이 생성됩니다.
+7. 다시 Play Mode를 시작하면 실제 Grab 물체 아래에 `VRHandPoseTool_Ghosts/손_Ghost`가 연결됩니다.
 
-이 경로는 런타임 측정기의 Renderer만 Prefab Asset으로 보존합니다. Rigidbody, Collider, XR Grab Interactable과 사용자 스크립트는 Object Ghost에서 제거됩니다. 실제 런타임 물체가 사라져도 물체 Ghost와 그 자식인 손 Ghost는 함께 Scene에 남으며, 저장 부모를 이동하면 둘이 같이 이동합니다.
+실제 물체의 복제본은 Scene에 남기지 않습니다. 손 Ghost는 실제 물체의 자식이므로 물체가 이동하면 함께 이동하고, 물체가 비활성화되거나 삭제되면 같이 보이지 않습니다. 물체가 다시 생성되면 연결 컴포넌트가 새 인스턴스를 찾아 손 Ghost를 다시 붙입니다. 연결 컴포넌트의 `고스트 표시`와 `고스트 색상`에서 표시 여부와 색상을 바꿀 수 있습니다.
