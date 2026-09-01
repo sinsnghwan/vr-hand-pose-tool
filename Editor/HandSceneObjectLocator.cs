@@ -271,19 +271,13 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
-            var activeScene = SceneManager.GetActiveScene();
-            if (!activeScene.IsValid())
+            if (!TryFindLoadedScene(
+                    locator.scenePath,
+                    locator.sceneGuid,
+                    out var locatorScene,
+                    out var sceneError))
             {
-                result.message = "활성 Scene이 없습니다.";
-                return result;
-            }
-
-            var activePath = activeScene.path;
-            if (string.IsNullOrWhiteSpace(activePath)
-                || !string.Equals(activePath, locator.scenePath, StringComparison.OrdinalIgnoreCase))
-            {
-                result.message =
-                    $"활성 Scene('{activePath}')이 Locator Scene('{locator.scenePath}')과 다릅니다.";
+                result.message = sceneError;
                 return result;
             }
 
@@ -294,7 +288,7 @@ namespace VRHandPoseTool.Editor
                 var resolved = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(goid);
                 var go = ResolveGameObject(resolved);
                 if (go != null
-                    && go.scene == activeScene
+                    && go.scene == locatorScene
                     && TryValidateResolved(go.transform, locator, expectedHandSide, expectedRole, out _))
                 {
                     result.success = true;
@@ -307,7 +301,11 @@ namespace VRHandPoseTool.Editor
 
             // 2) Scene Root + sibling index (+ name verification)
             string validateError = string.Empty;
-            var siblingResolved = TryResolveBySiblingPath(activeScene, locator, out var byPath, out var pathMessage);
+            var siblingResolved = TryResolveBySiblingPath(
+                locatorScene,
+                locator,
+                out var byPath,
+                out var pathMessage);
             var siblingValidated = false;
             if (siblingResolved)
                 siblingValidated = TryValidateResolved(byPath, locator, expectedHandSide, expectedRole, out validateError);
@@ -329,10 +327,12 @@ namespace VRHandPoseTool.Editor
             // 3) Playback finder fallback (exactly one candidate)
             if (allowPlaybackFinderFallback && expectedRole == SceneObjectLocatorRole.PlaybackHandRoot)
             {
-                var find = HandPlaybackHandFinder.FindPlaybackHand(expectedHandSide);
+                var find = HandPlaybackHandFinder.FindPlaybackHandInScene(
+                    expectedHandSide,
+                    locatorScene);
                 if (find.success && find.handRoot != null && find.candidates != null && find.candidates.Count == 1)
                 {
-                    if (find.handRoot.gameObject.scene == activeScene
+                    if (find.handRoot.gameObject.scene == locatorScene
                         && TryValidateResolved(
                             find.handRoot, locator, expectedHandSide, expectedRole, out _))
                     {
@@ -357,6 +357,72 @@ namespace VRHandPoseTool.Editor
                 "Scene 대상 복원 실패 · Edit Mode에서 다시 적용할 수 있습니다." +
                 (string.IsNullOrEmpty(pathMessage) ? string.Empty : "\n" + pathMessage);
             return result;
+        }
+
+        /// <summary>
+        /// 활성 Scene 여부와 무관하게 현재 로드된 Scene 중 저장 경로 또는 GUID가 일치하는
+        /// Scene을 찾습니다. Additive Scene 구성에서도 Locator가 기록한 원래 Scene만 사용합니다.
+        /// </summary>
+        internal static bool TryFindLoadedScene(
+            string scenePath,
+            string sceneGuid,
+            out Scene scene,
+            out string errorMessage)
+        {
+            scene = default;
+            errorMessage = null;
+            if (string.IsNullOrWhiteSpace(scenePath)
+                && string.IsNullOrWhiteSpace(sceneGuid))
+            {
+                errorMessage = "Locator에 Scene 경로와 GUID가 모두 없습니다.";
+                return false;
+            }
+
+            var matches = new List<Scene>();
+            for (var i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var candidate = SceneManager.GetSceneAt(i);
+                if (!candidate.IsValid() || !candidate.isLoaded)
+                    continue;
+
+                var pathMatches = !string.IsNullOrWhiteSpace(scenePath)
+                    && string.Equals(
+                        candidate.path,
+                        scenePath,
+                        StringComparison.OrdinalIgnoreCase);
+                var guidMatches = false;
+                if (!pathMatches
+                    && !string.IsNullOrWhiteSpace(sceneGuid)
+                    && !string.IsNullOrWhiteSpace(candidate.path))
+                {
+                    var candidateGuid = AssetDatabase.AssetPathToGUID(candidate.path);
+                    guidMatches = string.Equals(
+                        candidateGuid,
+                        sceneGuid,
+                        StringComparison.OrdinalIgnoreCase);
+                }
+
+                if (pathMatches || guidMatches)
+                    matches.Add(candidate);
+            }
+
+            if (matches.Count == 1)
+            {
+                scene = matches[0];
+                return true;
+            }
+
+            if (matches.Count > 1)
+            {
+                errorMessage =
+                    "Locator Scene과 일치하는 로드된 Scene이 여러 개라 안전하게 선택할 수 없습니다.";
+                return false;
+            }
+
+            errorMessage =
+                $"Locator Scene이 현재 로드되어 있지 않습니다: {scenePath}. " +
+                "해당 Scene을 Additive 또는 Single 모드로 연 뒤 다시 시도하세요.";
+            return false;
         }
 
         public static bool TryValidateResolved(

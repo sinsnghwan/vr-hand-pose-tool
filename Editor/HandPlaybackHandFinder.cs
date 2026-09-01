@@ -39,6 +39,19 @@ namespace VRHandPoseTool.Editor
 
         public static FindResult FindPlaybackHand(HandSide handSide)
         {
+            return FindPlaybackHandInternal(handSide, default, restrictToScene: false);
+        }
+
+        internal static FindResult FindPlaybackHandInScene(HandSide handSide, Scene scene)
+        {
+            return FindPlaybackHandInternal(handSide, scene, restrictToScene: true);
+        }
+
+        static FindResult FindPlaybackHandInternal(
+            HandSide handSide,
+            Scene restrictedScene,
+            bool restrictToScene)
+        {
             var sideLabel = HandSideUtility.GetLabel(handSide);
             var result = new FindResult
             {
@@ -51,7 +64,12 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
-            var activeScene = SceneManager.GetActiveScene();
+            if (restrictToScene && (!restrictedScene.IsValid() || !restrictedScene.isLoaded))
+            {
+                result.message = "Playback Hand를 찾을 대상 Scene이 로드되어 있지 않습니다.";
+                return result;
+            }
+
             var allTransforms = Resources.FindObjectsOfTypeAll<Transform>();
             foreach (var transform in allTransforms)
             {
@@ -61,7 +79,10 @@ namespace VRHandPoseTool.Editor
                 if (!transform.gameObject.scene.IsValid())
                     continue;
 
-                if (!activeScene.IsValid() || transform.gameObject.scene != activeScene)
+                if (!transform.gameObject.scene.isLoaded)
+                    continue;
+
+                if (restrictToScene && transform.gameObject.scene != restrictedScene)
                     continue;
 
                 if (IsGhostHandTransform(transform))

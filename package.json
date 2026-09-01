@@ -1,6 +1,6 @@
 {
   "name": "com.senghwan.vr-hand-pose-tool",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "displayName": "VR Hand Tools",
   "description": "XR Hands Tracking Hand로 Open/Grip Pose를 캡처하고, Controller Hand용 AnimationClip·AnimatorController·Grip Driver와 입력 연결을 자동 구성하는 Unity Editor Tool입니다. HandVisualizer 공식 Sample은 패키지에 포함하지 않으며 Sample API로 Import합니다.",
   "unity": "6000.0",

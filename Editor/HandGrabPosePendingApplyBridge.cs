@@ -478,31 +478,20 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            var activeScene = SceneManager.GetActiveScene();
-            if (!activeScene.IsValid())
+            if (!HandSceneObjectLocator.TryFindLoadedScene(
+                    pending.scenePath,
+                    sceneGuid: null,
+                    out var pendingScene,
+                    out var pendingSceneError))
             {
-                message = "자동 적용 실패: 활성 Scene이 없습니다.";
-                return false;
-            }
-
-            var activeScenePath = activeScene.path;
-            if (string.IsNullOrWhiteSpace(activeScenePath))
-            {
-                message = "자동 적용 실패: 활성 Scene이 저장되지 않았습니다.";
-                return false;
-            }
-
-            if (!string.Equals(activeScenePath, pending.scenePath, StringComparison.OrdinalIgnoreCase))
-            {
-                message =
-                    $"자동 적용 실패: 활성 Scene('{activeScenePath}')이 Pending Scene('{pending.scenePath}')과 다릅니다. " +
-                    "Pending Scene을 연 뒤 다시 시도하세요.";
+                message = "자동 적용 실패: Pending 대상 Scene을 찾지 못했습니다.\n" +
+                          pendingSceneError;
                 return false;
             }
 
             if (pending.attachHandGhostToRuntimeTarget
                 || !string.IsNullOrWhiteSpace(pending.runtimeObjectGhostPrefabPath))
-                return TryApplyRuntimeHandGhostAttachmentPending(pending, activeScene, out message);
+                return TryApplyRuntimeHandGhostAttachmentPending(pending, pendingScene, out message);
 
             var targetGameObject = ResolvePendingTarget(pending, handSide: (HandSide)pending.handSide, out var resolveMessage);
             if (targetGameObject == null)
@@ -511,9 +500,9 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            if (targetGameObject.scene != activeScene)
+            if (targetGameObject.scene != pendingScene)
             {
-                message = "자동 적용 실패: 복원된 Target이 활성 Scene에 속하지 않습니다.";
+                message = "자동 적용 실패: 복원된 Target이 Pending에 기록된 Scene에 속하지 않습니다.";
                 return false;
             }
 
@@ -634,7 +623,7 @@ namespace VRHandPoseTool.Editor
             sb.AppendLine("✓ 손별 Ghost 생성/갱신 및 Target 자식 배치 완료");
 
             sb.Append("Scene을 저장하세요.");
-            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.MarkSceneDirty(targetGameObject.scene);
 
             message = sb.ToString().TrimEnd();
             return true;
@@ -642,7 +631,7 @@ namespace VRHandPoseTool.Editor
 
         static bool TryApplyRuntimeHandGhostAttachmentPending(
             PendingApplyData pending,
-            Scene activeScene,
+            Scene pendingScene,
             out string message)
         {
             message = null;
@@ -674,9 +663,10 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            if (anchorResolved.transform.gameObject.scene != activeScene)
+            if (anchorResolved.transform.gameObject.scene != pendingScene)
             {
-                message = "자동 적용 실패: 복원된 런타임 물체 탐색 부모가 활성 Scene에 없습니다.";
+                message =
+                    "자동 적용 실패: 복원된 런타임 물체 탐색 부모가 Pending에 기록된 Scene에 없습니다.";
                 return false;
             }
 
@@ -727,7 +717,7 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            EditorSceneManager.MarkSceneDirty(activeScene);
+            EditorSceneManager.MarkSceneDirty(anchorResolved.transform.gameObject.scene);
             message =
                 "런타임 손 Ghost 연결 설정 완료:\n" +
                 setup.message + "\n" +

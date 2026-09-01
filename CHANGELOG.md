@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9 - 2026-09-01
+
+- Scene 손, Grab Target, 런타임 탐색 부모가 서로 다른 Additive Scene에 있어도 저장된 Scene Locator를 기준으로 복원합니다.
+- 활성 Scene 이름이나 특정 Hierarchy 이름에 의존하지 않고, 로드된 Scene 경로/GUID와 정확한 sibling/name 경로로 대상을 검증합니다.
+- Playback Hand 자동 탐색을 현재 로드된 모든 Scene의 유일 후보 기준으로 확장했습니다.
+- Play 종료 후 자동 적용에 실패한 Pending을 촬영 창에서 다시 적용할 수 있는 버튼을 추가했습니다.
+- 패키지 코드에서 프로젝트 전용 Scene·오브젝트 이름이 하드코딩되지 않았는지 회귀 검색을 추가 확인했습니다.
+
 ## 0.3.8 - 2026-09-01
 
 - 촬영 직후 미리보기 검증이 현재 Play Mode의 Scene 손을 영구 Playback Root 규칙으로 잘못 거부하던 문제를 수정했습니다.

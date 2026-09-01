@@ -762,6 +762,13 @@ namespace VRHandPoseTool.Editor
                     "Play 종료 후 손 Ghost 연결 저장 실패:\n" +
                     HandGrabPosePendingApplyBridge.LastApplyMessage,
                     MessageType.Error);
+
+                if (HandGrabPosePendingApplyBridge.HasRetryablePending
+                    && GUILayout.Button("실패한 손 Ghost 연결 다시 적용", GUILayout.Height(26f)))
+                {
+                    HandGrabPosePendingApplyBridge.TryApplyPendingNow();
+                    Repaint();
+                }
             }
 
             if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose

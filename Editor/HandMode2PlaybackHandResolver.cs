@@ -323,10 +323,10 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            var activeScene = SceneManager.GetActiveScene();
-            if (!root.gameObject.scene.IsValid() || root.gameObject.scene != activeScene)
+            var rootScene = root.gameObject.scene;
+            if (!rootScene.IsValid() || !rootScene.isLoaded)
             {
-                result.message = "활성 Scene의 Edit Mode 오브젝트가 아닙니다.";
+                result.message = "현재 로드된 Scene의 Edit Mode 오브젝트가 아닙니다.";
                 return false;
             }
 

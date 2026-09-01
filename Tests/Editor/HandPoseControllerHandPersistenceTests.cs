@@ -138,7 +138,7 @@ namespace VRHandPoseTool.Editor.Tests
             var gripAction = CreatePersistedGripActionReference(HandSide.Left);
             var pending = BuildPendingSetup(hand.transform, HandSide.Left, scene.path, controller, gripAction, "token-mismatch");
             pending.scenePath = "Assets/OtherScene_That_Does_Not_Match.unity";
-            // Keep locator scenePath different from active — Resolve checks locator.scenePath
+            // Locator가 가리키는 Scene이 로드되지 않은 경우에는 다른 Scene 오브젝트에 적용하지 않습니다.
             var locator = HandSceneObjectLocator.FromJson(pending.playbackLocatorJson);
             locator.scenePath = pending.scenePath;
             pending.playbackLocatorJson = HandSceneObjectLocator.ToJson(locator);

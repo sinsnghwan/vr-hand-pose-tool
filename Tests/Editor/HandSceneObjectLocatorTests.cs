@@ -15,6 +15,8 @@ namespace VRHandPoseTool.Editor.Tests
     public class HandSceneObjectLocatorTests
     {
         const string TempScenePath = "Assets/_VRHandPoseTool_LocatorTest.unity";
+        const string TempAdditiveScenePath =
+            "Assets/_VRHandPoseTool_LocatorAdditiveActiveTest.unity";
 
         readonly List<Object> m_OwnedObjects = new List<Object>();
         readonly List<string> m_TempAssetPaths = new List<string>();
@@ -56,6 +58,8 @@ namespace VRHandPoseTool.Editor.Tests
             m_TempAssetPaths.Clear();
             if (AssetDatabase.LoadAssetAtPath<Object>(TempScenePath) != null)
                 AssetDatabase.DeleteAsset(TempScenePath);
+            if (AssetDatabase.LoadAssetAtPath<Object>(TempAdditiveScenePath) != null)
+                AssetDatabase.DeleteAsset(TempAdditiveScenePath);
         }
 
         [Test]
@@ -98,6 +102,58 @@ namespace VRHandPoseTool.Editor.Tests
                 locator, HandSide.Right, SceneObjectLocatorRole.PlaybackHandRoot, false);
             Assert.IsFalse(resolve.success);
             StringAssert.Contains("handSide", resolve.message);
+        }
+
+        [Test]
+        public void Locator_ResolvesFromItsLoadedAdditiveScene_WhenAnotherSceneIsActive()
+        {
+            var sourceScene = CreateAndOpenTempScene();
+            var hand = CreateValidHandHierarchy(
+                null,
+                HandSide.Left,
+                "GenericImportedHand");
+            Assert.IsTrue(
+                HandSceneObjectLocator.TryCapture(
+                    hand.transform,
+                    HandSide.Left,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    out var locator,
+                    out var captureError),
+                captureError);
+
+            var otherScene = EditorSceneManager.NewScene(
+                NewSceneSetup.EmptyScene,
+                NewSceneMode.Additive);
+            Assert.IsTrue(
+                EditorSceneManager.SaveScene(otherScene, TempAdditiveScenePath));
+            Assert.IsTrue(SceneManager.SetActiveScene(otherScene));
+
+            try
+            {
+                Assert.AreNotEqual(sourceScene, SceneManager.GetActiveScene());
+
+                var resolved = HandSceneObjectLocator.Resolve(
+                    locator,
+                    HandSide.Left,
+                    SceneObjectLocatorRole.SceneHandRoot,
+                    allowPlaybackFinderFallback: false);
+
+                Assert.IsTrue(resolved.success, resolved.message);
+                Assert.AreSame(hand.transform, resolved.transform);
+                Assert.AreEqual(sourceScene, resolved.transform.gameObject.scene);
+                Assert.IsTrue(
+                    HandMode2PlaybackHandResolver.ValidateManualRoot(
+                        hand.transform,
+                        HandSide.Left).success,
+                    "Edit Mode 원본 손은 활성 여부와 관계없이 로드된 Scene에 있으면 유효해야 합니다.");
+            }
+            finally
+            {
+                if (sourceScene.IsValid() && sourceScene.isLoaded)
+                    SceneManager.SetActiveScene(sourceScene);
+                if (otherScene.IsValid() && otherScene.isLoaded)
+                    EditorSceneManager.CloseScene(otherScene, removeScene: true);
+            }
         }
 
         [Test]
