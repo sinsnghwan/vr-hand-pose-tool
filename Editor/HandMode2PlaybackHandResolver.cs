@@ -72,7 +72,8 @@ namespace VRHandPoseTool.Editor
                     locator,
                     handSide,
                     SceneObjectLocatorRole.PlaybackHandRoot,
-                    allowPlaybackFinderFallback: true);
+                    allowPlaybackFinderFallback: true,
+                    allowOpenSceneAdditively: true);
                 if (restored.success
                     && TryAccept(restored.transform, handSide, ResolveSource.StoredLocator, out var located))
                 {

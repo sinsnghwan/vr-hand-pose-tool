@@ -56,6 +56,7 @@ namespace VRHandPoseTool.Editor
             public Transform transform;
             public string message;
             public string resolveMethod;
+            public bool sceneOpenedAdditively;
         }
 
         static HandSceneObjectLocator()
@@ -247,7 +248,8 @@ namespace VRHandPoseTool.Editor
             SceneObjectLocatorData locator,
             HandSide expectedHandSide,
             SceneObjectLocatorRole expectedRole,
-            bool allowPlaybackFinderFallback)
+            bool allowPlaybackFinderFallback,
+            bool allowOpenSceneAdditively = false)
         {
             var result = new ResolveResult();
 
@@ -271,15 +273,19 @@ namespace VRHandPoseTool.Editor
                 return result;
             }
 
-            if (!TryFindLoadedScene(
+            if (!TryFindOrOpenScene(
                     locator.scenePath,
                     locator.sceneGuid,
+                    allowOpenSceneAdditively,
                     out var locatorScene,
+                    out var sceneOpenedAdditively,
                     out var sceneError))
             {
                 result.message = sceneError;
                 return result;
             }
+
+            result.sceneOpenedAdditively = sceneOpenedAdditively;
 
             // 1) Edit Mode GlobalObjectId
             if (!string.IsNullOrWhiteSpace(locator.editModeGlobalObjectId)
@@ -294,7 +300,9 @@ namespace VRHandPoseTool.Editor
                     result.success = true;
                     result.transform = go.transform;
                     result.resolveMethod = "EditModeGlobalObjectId";
-                    result.message = "Edit Mode GlobalObjectId로 복원했습니다.";
+                    result.message = BuildResolvedMessage(
+                        "Edit Mode GlobalObjectId로 복원했습니다.",
+                        sceneOpenedAdditively);
                     return result;
                 }
             }
@@ -315,7 +323,9 @@ namespace VRHandPoseTool.Editor
                 result.success = true;
                 result.transform = byPath;
                 result.resolveMethod = "SiblingIndexPath";
-                result.message = "Sibling index 경로로 복원했습니다.";
+                result.message = BuildResolvedMessage(
+                    "Sibling index 경로로 복원했습니다.",
+                    sceneOpenedAdditively);
                 return result;
             }
 
@@ -339,7 +349,9 @@ namespace VRHandPoseTool.Editor
                         result.success = true;
                         result.transform = find.handRoot;
                         result.resolveMethod = "PlaybackHandFinderUnique";
-                        result.message = "Playback Hand Finder 유일 후보로 복원했습니다.";
+                        result.message = BuildResolvedMessage(
+                            "Playback Hand Finder 유일 후보로 복원했습니다.",
+                            sceneOpenedAdditively);
                         return result;
                     }
                 }
@@ -357,6 +369,104 @@ namespace VRHandPoseTool.Editor
                 "Scene 대상 복원 실패 · Edit Mode에서 다시 적용할 수 있습니다." +
                 (string.IsNullOrEmpty(pathMessage) ? string.Empty : "\n" + pathMessage);
             return result;
+        }
+
+        static string BuildResolvedMessage(string message, bool sceneOpenedAdditively)
+        {
+            return sceneOpenedAdditively
+                ? "저장된 Scene을 Additive로 자동 로드했습니다. " + message
+                : message;
+        }
+
+        /// <summary>
+        /// 저장된 Scene이 이미 열려 있으면 그대로 사용하고, 명시적으로 허용된 Edit Mode 작업에서는
+        /// Scene Asset을 Additive로 연 뒤 기존 활성 Scene을 유지합니다.
+        /// </summary>
+        internal static bool TryFindOrOpenScene(
+            string scenePath,
+            string sceneGuid,
+            bool allowOpenSceneAdditively,
+            out Scene scene,
+            out bool openedAdditively,
+            out string errorMessage)
+        {
+            openedAdditively = false;
+            if (TryFindLoadedScene(scenePath, sceneGuid, out scene, out errorMessage))
+                return true;
+
+            if (!allowOpenSceneAdditively)
+                return false;
+
+            if (Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                errorMessage =
+                    "Play Mode 전환 중에는 저장된 Scene을 자동으로 열 수 없습니다. Edit Mode에서 다시 시도하세요.";
+                return false;
+            }
+
+            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+            {
+                errorMessage =
+                    "Prefab Stage에서는 저장된 Scene을 자동으로 열지 않습니다. Prefab Stage를 닫고 다시 시도하세요.";
+                return false;
+            }
+
+            var assetPath = ResolveSceneAssetPath(scenePath, sceneGuid);
+            if (string.IsNullOrWhiteSpace(assetPath))
+            {
+                errorMessage =
+                    "Locator에 기록된 Scene Asset을 찾을 수 없습니다. Scene이 이동되거나 삭제되었는지 확인하세요.";
+                return false;
+            }
+
+            var previousActiveScene = SceneManager.GetActiveScene();
+            try
+            {
+                scene = EditorSceneManager.OpenScene(assetPath, OpenSceneMode.Additive);
+                if (!scene.IsValid() || !scene.isLoaded)
+                {
+                    errorMessage = $"저장된 Scene을 Additive로 열지 못했습니다: {assetPath}";
+                    return false;
+                }
+
+                openedAdditively = true;
+                errorMessage = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                scene = default;
+                errorMessage =
+                    $"저장된 Scene을 Additive로 여는 중 오류가 발생했습니다: {assetPath}\n{ex.Message}";
+                return false;
+            }
+            finally
+            {
+                if (previousActiveScene.IsValid()
+                    && previousActiveScene.isLoaded
+                    && SceneManager.GetActiveScene() != previousActiveScene)
+                {
+                    SceneManager.SetActiveScene(previousActiveScene);
+                }
+            }
+        }
+
+        static string ResolveSceneAssetPath(string scenePath, string sceneGuid)
+        {
+            if (!string.IsNullOrWhiteSpace(scenePath)
+                && AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) != null)
+            {
+                return scenePath;
+            }
+
+            if (string.IsNullOrWhiteSpace(sceneGuid))
+                return string.Empty;
+
+            var guidPath = AssetDatabase.GUIDToAssetPath(sceneGuid);
+            return !string.IsNullOrWhiteSpace(guidPath)
+                   && AssetDatabase.LoadAssetAtPath<SceneAsset>(guidPath) != null
+                ? guidPath
+                : string.Empty;
         }
 
         /// <summary>

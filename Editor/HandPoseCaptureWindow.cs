@@ -770,6 +770,15 @@ namespace VRHandPoseTool.Editor
                     Repaint();
                 }
             }
+            else if (!EditorApplication.isPlaying
+                     && HandGrabPosePendingApplyBridge.LastApplySucceeded
+                     && !string.IsNullOrWhiteSpace(HandGrabPosePendingApplyBridge.LastApplyMessage))
+            {
+                EditorGUILayout.HelpBox(
+                    "Play 종료 후 손 Ghost 연결 저장 완료:\n" +
+                    HandGrabPosePendingApplyBridge.LastApplyMessage,
+                    MessageType.Info);
+            }
 
             if (m_Mode == HandPoseWorkflowMode.ObjectGrabPose
                 && m_ObjectGrabCaptureSource == HandObjectGrabCaptureSource.SceneHands)

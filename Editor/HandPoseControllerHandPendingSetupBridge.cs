@@ -513,7 +513,8 @@ namespace VRHandPoseTool.Editor
                 locator,
                 handSide,
                 SceneObjectLocatorRole.PlaybackHandRoot,
-                allowPlaybackFinderFallback: false);
+                allowPlaybackFinderFallback: false,
+                allowOpenSceneAdditively: true);
 
             if (!resolve.success || resolve.transform == null)
             {

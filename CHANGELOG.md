@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.10 - 2026-09-01
+
+- Play 종료와 함께 손 원본 또는 Target Scene이 언로드된 경우 저장된 Scene Asset을 Additive로 자동 로드한 뒤 Pending 연결을 다시 적용합니다.
+- 자동 로드 전 활성 Scene을 보존하며, 특정 Scene 이름이나 Hierarchy 이름 없이 Locator의 Scene 경로/GUID만 사용합니다.
+- Play Mode와 Prefab Stage에서는 Scene 자동 로드를 차단하고, 실제 Scene Asset으로 확인된 경로만 엽니다.
+- 실패 Pending 재적용이 성공하면 촬영 창에 완료 결과를 표시합니다.
+
 ## 0.3.9 - 2026-09-01
 
 - Scene 손, Grab Target, 런타임 탐색 부모가 서로 다른 Additive Scene에 있어도 저장된 Scene Locator를 기준으로 복원합니다.

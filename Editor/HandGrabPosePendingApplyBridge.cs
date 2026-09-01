@@ -478,10 +478,12 @@ namespace VRHandPoseTool.Editor
                 return false;
             }
 
-            if (!HandSceneObjectLocator.TryFindLoadedScene(
+            if (!HandSceneObjectLocator.TryFindOrOpenScene(
                     pending.scenePath,
-                    sceneGuid: null,
+                    null,
+                    true,
                     out var pendingScene,
+                    out _,
                     out var pendingSceneError))
             {
                 message = "자동 적용 실패: Pending 대상 Scene을 찾지 못했습니다.\n" +
@@ -655,7 +657,8 @@ namespace VRHandPoseTool.Editor
                 anchorLocator,
                 handSide,
                 SceneObjectLocatorRole.RuntimeGhostAnchor,
-                allowPlaybackFinderFallback: false);
+                allowPlaybackFinderFallback: false,
+                allowOpenSceneAdditively: true);
             if (!anchorResolved.success || anchorResolved.transform == null)
             {
                 message = "자동 적용 실패: 런타임 물체 탐색 부모를 복원하지 못했습니다.\n" +
@@ -764,7 +767,8 @@ namespace VRHandPoseTool.Editor
                     locator,
                     handSide,
                     SceneObjectLocatorRole.SceneHandRoot,
-                    allowPlaybackFinderFallback: false);
+                    allowPlaybackFinderFallback: false,
+                    allowOpenSceneAdditively: true);
                 if (!resolved.success || resolved.transform == null)
                 {
                     message = "Scene 손 Root 복원 실패: " + resolved.message;
@@ -1397,7 +1401,8 @@ namespace VRHandPoseTool.Editor
                         locator,
                         handSide,
                         SceneObjectLocatorRole.GrabTarget,
-                        allowPlaybackFinderFallback: false);
+                        allowPlaybackFinderFallback: false,
+                        allowOpenSceneAdditively: true);
                     if (located.success && located.transform != null)
                     {
                         message = "Target Locator로 원본 Scene Object를 복원했습니다.";

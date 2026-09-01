@@ -17,6 +17,8 @@ namespace VRHandPoseTool.Editor.Tests
         const string TempScenePath = "Assets/_VRHandPoseTool_LocatorTest.unity";
         const string TempAdditiveScenePath =
             "Assets/_VRHandPoseTool_LocatorAdditiveActiveTest.unity";
+        const string TempAutoOpenActiveScenePath =
+            "Assets/_VRHandPoseTool_LocatorAutoOpenActiveTest.unity";
 
         readonly List<Object> m_OwnedObjects = new List<Object>();
         readonly List<string> m_TempAssetPaths = new List<string>();
@@ -60,6 +62,8 @@ namespace VRHandPoseTool.Editor.Tests
                 AssetDatabase.DeleteAsset(TempScenePath);
             if (AssetDatabase.LoadAssetAtPath<Object>(TempAdditiveScenePath) != null)
                 AssetDatabase.DeleteAsset(TempAdditiveScenePath);
+            if (AssetDatabase.LoadAssetAtPath<Object>(TempAutoOpenActiveScenePath) != null)
+                AssetDatabase.DeleteAsset(TempAutoOpenActiveScenePath);
         }
 
         [Test]
@@ -153,6 +157,64 @@ namespace VRHandPoseTool.Editor.Tests
                     SceneManager.SetActiveScene(sourceScene);
                 if (otherScene.IsValid() && otherScene.isLoaded)
                     EditorSceneManager.CloseScene(otherScene, removeScene: true);
+            }
+        }
+
+        [Test]
+        public void Locator_AutoOpensUnloadedSceneAdditively_AndPreservesActiveScene()
+        {
+            var sourceScene = CreateAndOpenTempScene();
+            var anchor = CreateGameObject("GenericRuntimeAnchor");
+            Assert.IsTrue(
+                HandSceneObjectLocator.TryCapture(
+                    anchor.transform,
+                    HandSide.Left,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor,
+                    out var locator,
+                    out var captureError),
+                captureError);
+            Assert.IsTrue(EditorSceneManager.SaveScene(sourceScene));
+
+            var activeScene = EditorSceneManager.NewScene(
+                NewSceneSetup.EmptyScene,
+                NewSceneMode.Single);
+            Assert.IsTrue(
+                EditorSceneManager.SaveScene(activeScene, TempAutoOpenActiveScenePath));
+            Assert.AreEqual(activeScene, SceneManager.GetActiveScene());
+            Assert.IsFalse(sourceScene.isLoaded);
+
+            var withoutAutoOpen = HandSceneObjectLocator.Resolve(
+                locator,
+                HandSide.Left,
+                SceneObjectLocatorRole.RuntimeGhostAnchor,
+                allowPlaybackFinderFallback: false);
+            Assert.IsFalse(withoutAutoOpen.success);
+
+            Scene reopenedScene = default;
+            try
+            {
+                var resolved = HandSceneObjectLocator.Resolve(
+                    locator,
+                    HandSide.Left,
+                    SceneObjectLocatorRole.RuntimeGhostAnchor,
+                    allowPlaybackFinderFallback: false,
+                    allowOpenSceneAdditively: true);
+
+                Assert.IsTrue(resolved.success, resolved.message);
+                Assert.IsTrue(resolved.sceneOpenedAdditively);
+                Assert.IsNotNull(resolved.transform);
+                reopenedScene = resolved.transform.gameObject.scene;
+                Assert.AreEqual(TempScenePath, reopenedScene.path);
+                Assert.AreEqual("GenericRuntimeAnchor", resolved.transform.name);
+                Assert.AreEqual(activeScene, SceneManager.GetActiveScene());
+                StringAssert.Contains("Additive", resolved.message);
+            }
+            finally
+            {
+                if (activeScene.IsValid() && activeScene.isLoaded)
+                    SceneManager.SetActiveScene(activeScene);
+                if (reopenedScene.IsValid() && reopenedScene.isLoaded)
+                    EditorSceneManager.CloseScene(reopenedScene, removeScene: true);
             }
         }
 
