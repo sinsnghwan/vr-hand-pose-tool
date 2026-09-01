@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 - 2026-09-01
+
+- Play Mode에서도 촬영 손 종류, Ghost 저장 부모, 왼손/오른손 Scene Root를 변경할 수 있도록 촬영 창의 잠금을 제거했습니다.
+- Play 중 지정한 영속 Scene 손과 Ghost Anchor도 Hierarchy Locator로 저장하여 Play 종료 후 Ghost 복원에 사용할 수 있습니다.
+
 ## 0.3.3 - 2026-09-01
 
 - Play Mode에서만 생성되는 Grab Object를 시각 전용 Object Ghost Prefab으로 보존

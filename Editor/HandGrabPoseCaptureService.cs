@@ -118,7 +118,7 @@ namespace VRHandPoseTool.Editor
                     out _))
             {
                 readiness.blockers.Add(
-                    "Play 진입 전 Edit Mode에서 Scene 손 Root를 지정해야 종료 후 Ghost 원본을 복원할 수 있습니다.");
+                    "Scene 손 Root의 저장 Locator가 없습니다. 현재 Scene에 계속 존재하는 손 Root를 다시 지정하세요.");
                 readiness.canCapture = false;
             }
             return readiness;
@@ -162,7 +162,7 @@ namespace VRHandPoseTool.Editor
 
                 // Edit Mode에서는 Ghost 원본으로 안전한 Scene Rig인지까지 확인합니다.
                 // Play Mode의 Scene 오브젝트는 ValidateManualRoot가 의도적으로 거부하므로,
-                // 진입 전에 저장한 Locator 검증과 위 Skinned Rig 캡처 결과를 사용합니다.
+                // 저장한 Locator 검증과 위 Skinned Rig 캡처 결과를 사용합니다.
                 if (validateManualRoot && !Application.isPlaying)
                 {
                     var validation = HandMode2PlaybackHandResolver.ValidateManualRoot(handRoot, handSide);

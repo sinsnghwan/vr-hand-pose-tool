@@ -184,7 +184,7 @@ namespace VRHandPoseTool.Editor
                     || string.IsNullOrWhiteSpace(runtimeObjectGhostAnchorLocatorJson))
                 {
                     return Failed(
-                        "런타임 물체 Ghost 저장에는 Edit Mode에서 지정한 Scene Anchor가 필요합니다.");
+                        "런타임 물체 Ghost 저장에는 Play 종료 후에도 존재하는 Scene Anchor가 필요합니다.");
                 }
 
                 var anchorLocator = HandSceneObjectLocator.FromJson(runtimeObjectGhostAnchorLocatorJson);
@@ -237,7 +237,7 @@ namespace VRHandPoseTool.Editor
                     || !sourceLocator.hasSkinnedMeshRenderer
                     || !sourceLocator.skeletonValid)
                 {
-                    return Failed("Scene 손의 Edit Mode Locator가 유효하지 않아 Pending Apply를 등록할 수 없습니다.");
+                    return Failed("Scene 손의 저장 Locator가 유효하지 않아 Pending Apply를 등록할 수 없습니다.");
                 }
             }
 

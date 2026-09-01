@@ -21,8 +21,9 @@ namespace VRHandPoseTool.Editor
     }
 
     /// <summary>
-    /// Edit Mode Scene 오브젝트를 Play Mode 종료 후에도 안정적으로 복원하기 위한 Locator.
-    /// Play Mode에서 얻은 GlobalObjectId만으로 복원하지 않습니다.
+    /// Scene 오브젝트를 Play Mode 종료 후에도 안정적으로 복원하기 위한 Locator.
+    /// Scene 손과 Runtime Ghost Anchor는 Play 중 지정할 수 있으며,
+    /// 이때도 런타임 GlobalObjectId만 믿지 않고 저장 Scene과 Hierarchy 경로를 함께 기록합니다.
     /// </summary>
     [InitializeOnLoad]
     public static class HandSceneObjectLocator
@@ -81,10 +82,10 @@ namespace VRHandPoseTool.Editor
             data = null;
             errorMessage = null;
 
-            if (Application.isPlaying
-                || (EditorApplication.isPlayingOrWillChangePlaymode
-                    && role != SceneObjectLocatorRole.SceneHandRoot
-                    && role != SceneObjectLocatorRole.RuntimeGhostAnchor))
+            var supportsPlayModeAssignment = role == SceneObjectLocatorRole.SceneHandRoot
+                || role == SceneObjectLocatorRole.RuntimeGhostAnchor;
+            if ((Application.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode)
+                && !supportsPlayModeAssignment)
             {
                 errorMessage = "Locator는 Edit Mode에서만 캡처할 수 있습니다.";
                 return false;

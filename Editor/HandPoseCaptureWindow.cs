@@ -348,14 +348,10 @@ namespace VRHandPoseTool.Editor
         void DrawObjectGrabCaptureSource()
         {
             EditorGUI.BeginChangeCheck();
-            HandObjectGrabCaptureSource source;
-            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                source = (HandObjectGrabCaptureSource)EditorGUILayout.Popup(
-                    "촬영 손 종류",
-                    (int)m_ObjectGrabCaptureSource,
-                    new[] { "XR 추적 손", "Scene 손 직접 지정" });
-            }
+            var source = (HandObjectGrabCaptureSource)EditorGUILayout.Popup(
+                "촬영 손 종류",
+                (int)m_ObjectGrabCaptureSource,
+                new[] { "XR 추적 손", "Scene 손 직접 지정" });
             if (EditorGUI.EndChangeCheck())
             {
                 CancelScheduled("촬영 손 종류가 변경되어 예약 촬영을 취소했습니다.");
@@ -364,9 +360,11 @@ namespace VRHandPoseTool.Editor
                 {
                     CacheSceneHandLocatorsForPlay(preserveExistingOnFailure: true);
                     CacheRuntimeObjectGhostAnchorLocators(preserveExistingOnFailure: true);
+                    RestoreSceneHandReferencesFromLocators();
+                    RestoreRuntimeObjectGhostAnchorReference();
                 }
                 m_Workflow.Reset(source == HandObjectGrabCaptureSource.SceneHands
-                    ? "Scene 손을 지정하고 Play Mode에서 잡기 포즈를 만든 뒤 촬영하세요."
+                    ? "Scene 손을 지정하고 Play Mode에서 잡기 포즈를 만든 뒤 촬영하세요. Play 중에도 모든 설정을 바꿀 수 있습니다."
                     : "Play Mode에서 XR 추적 손으로 잡기 Pose를 만든 뒤 촬영하세요.");
             }
 
@@ -380,22 +378,18 @@ namespace VRHandPoseTool.Editor
 
             EditorGUILayout.HelpBox(
                 "다른 프로젝트에서 가져온 손을 현재 Scene에 배치하고 최상위 Root를 지정하세요. " +
-                "그다음 Play Mode에서 기존 방식대로 손 모양과 위치를 조정하고 촬영합니다. " +
-                "Play Mode를 종료하면 Ghost가 Scene에 남습니다.",
+                "Play Mode에서도 손 종류, 저장 부모, Scene 손 Root를 변경할 수 있습니다. " +
+                "기존 방식대로 손 모양과 위치를 조정해 촬영한 뒤 Play Mode를 종료하면 Ghost가 Scene에 남습니다.",
                 MessageType.Info);
 
             EditorGUILayout.Space(6f);
             EditorGUILayout.LabelField("Play 후 사라지는 물체", EditorStyles.miniBoldLabel);
             EditorGUI.BeginChangeCheck();
-            GameObject runtimeGhostAnchor;
-            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                runtimeGhostAnchor = (GameObject)EditorGUILayout.ObjectField(
-                    "Ghost 저장 부모",
-                    m_RuntimeObjectGhostAnchor,
-                    typeof(GameObject),
-                    true);
-            }
+            var runtimeGhostAnchor = (GameObject)EditorGUILayout.ObjectField(
+                "Ghost 저장 부모",
+                m_RuntimeObjectGhostAnchor,
+                typeof(GameObject),
+                true);
             if (EditorGUI.EndChangeCheck())
                 SetRuntimeObjectGhostAnchor(runtimeGhostAnchor);
 
@@ -411,15 +405,10 @@ namespace VRHandPoseTool.Editor
                 EditorGUILayout.LabelField(m_RuntimeObjectGhostStatus, EditorStyles.wordWrappedMiniLabel);
 
             EditorGUI.BeginChangeCheck();
-            Transform left;
-            Transform right;
-            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                left = (Transform)EditorGUILayout.ObjectField(
-                    "왼손 Scene Root", m_LeftSceneHand, typeof(Transform), true);
-                right = (Transform)EditorGUILayout.ObjectField(
-                    "오른손 Scene Root", m_RightSceneHand, typeof(Transform), true);
-            }
+            var left = (Transform)EditorGUILayout.ObjectField(
+                "왼손 Scene Root", m_LeftSceneHand, typeof(Transform), true);
+            var right = (Transform)EditorGUILayout.ObjectField(
+                "오른손 Scene Root", m_RightSceneHand, typeof(Transform), true);
             if (EditorGUI.EndChangeCheck())
             {
                 m_LeftSceneHand = left;
@@ -483,6 +472,16 @@ namespace VRHandPoseTool.Editor
         {
             if (handRoot == null)
             {
+                if (preserveExistingOnFailure
+                    && (HandSceneObjectLocator.FromJson(locatorJson) != null
+                        || HandSceneObjectLocator.TryGetStored(
+                            handSide,
+                            SceneObjectLocatorRole.SceneHandRoot,
+                            out _)))
+                {
+                    return $"{HandSideUtility.GetLabel(handSide)} Scene 손은 기존 저장 정보를 사용합니다.";
+                }
+
                 locatorJson = string.Empty;
                 HandSceneObjectLocator.ClearStored(handSide, SceneObjectLocatorRole.SceneHandRoot);
                 return null;
@@ -634,6 +633,16 @@ namespace VRHandPoseTool.Editor
         {
             if (m_RuntimeObjectGhostAnchor == null)
             {
+                if (preserveExistingOnFailure
+                    && (HandSceneObjectLocator.FromJson(locatorJson) != null
+                        || HandSceneObjectLocator.TryGetStored(
+                            handSide,
+                            SceneObjectLocatorRole.RuntimeGhostAnchor,
+                            out _)))
+                {
+                    return $"{HandSideUtility.GetLabel(handSide)} Ghost Anchor는 기존 저장 정보를 사용합니다.";
+                }
+
                 locatorJson = string.Empty;
                 HandSceneObjectLocator.ClearStored(
                     handSide,
