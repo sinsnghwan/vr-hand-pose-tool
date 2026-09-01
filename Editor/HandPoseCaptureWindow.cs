@@ -74,13 +74,6 @@ namespace VRHandPoseTool.Editor
         [Shortcut("VR Hand Pose Tool/Capture Both", KeyCode.F7)]
         static void CaptureBoth() => RouteShortcut(HandCaptureSelection.Both);
 
-        [Shortcut("VR Hand Pose Tool/Cancel Scheduled Capture", KeyCode.Escape)]
-        static void CancelCapture()
-        {
-            if (!HandCaptureSelectionPolicy.ShouldHandleShortcut(EditorGUIUtility.editingTextField)) return;
-            s_Active?.CancelScheduled("Esc로 예약 촬영을 취소했습니다.");
-        }
-
         static void RouteShortcut(HandCaptureSelection selection)
         {
             if (!HandCaptureSelectionPolicy.ShouldHandleShortcut(EditorGUIUtility.editingTextField)) return;
@@ -192,6 +185,7 @@ namespace VRHandPoseTool.Editor
 
         void OnGUI()
         {
+            HandleCancelKey(Event.current);
             m_Scroll = EditorGUILayout.BeginScrollView(m_Scroll);
             try
             {
@@ -219,6 +213,18 @@ namespace VRHandPoseTool.Editor
             {
                 EditorGUILayout.EndScrollView();
             }
+        }
+
+        void HandleCancelKey(Event currentEvent)
+        {
+            if (currentEvent == null
+                || currentEvent.type != EventType.KeyDown
+                || currentEvent.keyCode != KeyCode.Escape
+                || !HandCaptureSelectionPolicy.ShouldHandleShortcut(EditorGUIUtility.editingTextField))
+                return;
+
+            CancelScheduled("Esc로 예약 촬영을 취소했습니다.");
+            currentEvent.Use();
         }
 
         static void DrawSectionTitle(string title) =>
