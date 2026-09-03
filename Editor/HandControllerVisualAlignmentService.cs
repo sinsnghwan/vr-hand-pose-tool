@@ -118,7 +118,7 @@ namespace VRHandPoseTool.Editor
             if (controllerHandRoot == null)
             { r.blockReason = "Controller Hand Root(Playback Hand Root)가 설정되지 않았습니다."; return r; }
 
-            if (controllerHandRoot.GetComponentInParent<HandGhostPreviewMarker>() != null)
+            if (GhostMarkerUtility.HasMarkerInParent(controllerHandRoot))
             { r.blockReason = "Controller Hand Root로 Ghost Hand가 선택됐습니다."; return r; }
 
             var wristName = handSide == HandSide.Right ? "R_Wrist" : "L_Wrist";

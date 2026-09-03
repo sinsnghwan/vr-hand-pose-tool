@@ -32,7 +32,7 @@ namespace VRHandPoseTool.Editor.Tests
         }
 
         [Test]
-        public void PackageShader_IsResolvedFromStableUpmAssetPath()
+        public void GhostShader_IsResolvedFromProjectLocalAssetPath()
         {
             var shader = HandGhostMaterialUtility.FindGhostShader();
 
@@ -56,12 +56,12 @@ namespace VRHandPoseTool.Editor.Tests
 
             var removed = ObjectGhostPreviewService.StripNonVisualComponents(clone);
 
-            Assert.AreEqual(5, removed);
+            Assert.AreEqual(6, removed);
             Assert.IsNull(clone.GetComponent<Rigidbody>());
             Assert.IsNull(clone.GetComponent<Collider>());
             Assert.IsNull(clone.GetComponent<Joint>());
             Assert.AreEqual(0, clone.GetComponents<ObjectGhostRigidbodyDependencyFixture>().Length);
-            Assert.IsNotNull(clone.GetComponent<GhostDisplaySettings>());
+            Assert.IsNull(clone.GetComponent<GhostDisplaySettings>());
             Assert.IsNotNull(clone.GetComponent<MeshFilter>());
             Assert.IsNotNull(clone.GetComponent<MeshRenderer>());
 
@@ -97,7 +97,8 @@ namespace VRHandPoseTool.Editor.Tests
             Assert.AreEqual(
                 HandGhostMaterialUtility.GhostFresnelShaderName,
                 result.ghost.GetComponent<Renderer>().sharedMaterial.shader.name);
-            Assert.IsNotNull(result.ghost.GetComponent<GhostDisplaySettings>());
+            Assert.IsTrue(StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                result.ghost, out _, out _));
             Assert.AreEqual(2, source.GetComponents<ObjectGhostRigidbodyDependencyFixture>().Length);
             Assert.IsNotNull(source.GetComponent<Rigidbody>());
 
@@ -174,7 +175,8 @@ namespace VRHandPoseTool.Editor.Tests
 
                 Assert.IsTrue(first.success, first.message);
                 Assert.IsNotNull(first.ghost);
-                Assert.IsNotNull(first.ghost.GetComponent<GhostDisplaySettings>());
+                Assert.IsTrue(StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                    first.ghost, out _, out _));
                 Assert.AreSame(anchor.transform, first.ghost.transform.parent.parent);
                 Assert.AreEqual(ObjectGhostPreviewService.GhostRootName, first.ghost.transform.parent.name);
                 Assert.That(Vector3.Distance(localPosition, first.ghost.transform.localPosition), Is.LessThan(0.0001f));

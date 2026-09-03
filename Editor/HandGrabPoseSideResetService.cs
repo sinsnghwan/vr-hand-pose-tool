@@ -505,13 +505,14 @@ namespace VRHandPoseTool.Editor
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var targetId = targetGrabObject.GetInstanceID();
 
-            foreach (var marker in ghostsRoot.GetComponentsInChildren<HandGhostPreviewMarker>(true))
+            foreach (var marker in StandaloneGhostSupportUtility.GetMarkersInChildren(ghostsRoot))
             {
                 if (marker == null)
                     continue;
 
-                if (marker.TargetGrabObjectInstanceId == targetId
-                    && string.Equals(marker.HandSide, sideLabel, StringComparison.Ordinal))
+                if (StandaloneGhostSupportUtility.TryReadMarker(marker, out var markerTargetId, out var markerSide)
+                    && markerTargetId == targetId
+                    && string.Equals(markerSide, sideLabel, StringComparison.Ordinal))
                 {
                     return marker.gameObject;
                 }

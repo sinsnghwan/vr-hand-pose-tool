@@ -1,16 +1,12 @@
 {
-    "name": "Senghwan.VRHandPoseTool.Editor",
-    "rootNamespace": "VRHandPoseTool.Editor",
+    "name": "VRHandTools.Runtime",
+    "rootNamespace": "VRHandPoseTool",
     "references": [
-        "Senghwan.VRHandPoseTool.Runtime",
         "Unity.InputSystem",
-        "Unity.XR.CoreUtils",
-        "Unity.XR.Hands",
-        "Unity.XR.Interaction.Toolkit"
+        "Unity.XR.Interaction.Toolkit",
+        "Unity.XR.Hands"
     ],
-    "includePlatforms": [
-        "Editor"
-    ],
+    "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": false,

@@ -2,7 +2,7 @@
 
 XR Hands Tracking Hand로 Open/Grip Pose를 캡처하고, Controller Hand용 AnimationClip·AnimatorController·Grip Driver와 입력 연결을 자동 구성하는 Unity Editor Tool입니다.
 
-Package ID: `com.senghwan.vr-hand-pose-tool`
+Package ID: `com.vrhandtools.hand-pose-tool`
 
 ## 지원 Unity 버전
 
@@ -26,7 +26,18 @@ Package ID: `com.senghwan.vr-hand-pose-tool`
 3. `Install package from git URL...`
 4. 아래 URL 입력 후 `Install`
 
-`https://github.com/sinsnghwan/vr-hand-pose-tool.git`
+`https://<git-host>/<organization>/<repository>.git`
+
+0.4.0 이전의 개인 식별자가 포함된 Package ID에서 업데이트하는 경우에는 Package
+Manager에서 이전 항목을 제거한 뒤 위 Git URL을 다시 추가하세요.
+
+## 독립 Ghost 출력
+
+패키지를 불러오면 `Assets/VRHandToolsGenerated`에 표시 컴포넌트,
+런타임 부착 컴포넌트, Fresnel Shader가 자동 생성됩니다. 생성된 Ghost Prefab과
+Material은 이 프로젝트 로컬 파일만 참조하므로 별도의 변환 버튼이 필요하지 않습니다.
+Ghost를 만든 뒤 VR Hand Tools 패키지를 제거해도 Ghost 표시·색상과 런타임 Target
+부착 기능은 유지됩니다. 고정 경로의 관리 파일만 갱신하므로 중복 파일은 만들지 않습니다.
 
 저장소에 새 버전이 올라온 뒤에는 Package Manager에서 이 패키지를 선택하고 `Update`를 누르면 최신 커밋으로 갱신할 수 있습니다.
 
@@ -39,7 +50,7 @@ Package ID: `com.senghwan.vr-hand-pose-tool`
 1. `Window > Package Manager`
 2. 좌측 상단 `+`
 3. `Add package from tarball...`
-4. `com.senghwan.vr-hand-pose-tool-<version>.tgz` 선택
+4. `com.vrhandtools.hand-pose-tool-<version>.tgz` 선택
 
 ## 첫 실행
 

@@ -63,7 +63,7 @@ namespace VRHandPoseTool.Editor
                 result.message =
                     $"XR Hands 패키지({PackageName})가 프로젝트에 설치되어 있지 않습니다.\n" +
                     "Package Manager에서 com.unity.xr.hands를 설치하거나, " +
-                    "com.senghwan.vr-hand-pose-tool 패키지 의존성으로 설치되는지 확인하세요. Client.Add를 자동 실행하지 않습니다.";
+                    "VR Hand Tools 패키지 의존성으로 설치되는지 확인하세요. Client.Add를 자동 실행하지 않습니다.";
                 return result;
             }
 

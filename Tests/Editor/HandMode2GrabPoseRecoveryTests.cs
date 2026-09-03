@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
@@ -151,8 +152,10 @@ namespace VRHandPoseTool.Editor.Tests
                     HandSide.Right);
 
                 Assert.IsTrue(ghost.success, ghost.message);
-                Assert.IsNotNull(target.GetComponentInChildren<HandGhostPreviewMarker>(true));
-                Assert.IsNotNull(target.GetComponentInChildren<GhostDisplaySettings>(true));
+                Assert.IsNotEmpty(
+                    StandaloneGhostSupportUtility.GetMarkersInChildren(target).ToArray());
+                Assert.IsTrue(StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                    ghost.ghostRoot, out _, out _));
             }
             finally
             {
@@ -202,7 +205,9 @@ namespace VRHandPoseTool.Editor.Tests
             StringAssert.EndsWith(
                 HandGhostPreviewService.CapturePreviewSuffix,
                 first.ghostRoot.name);
-            Assert.IsTrue(first.ghostRoot.GetComponent<GhostDisplaySettings>().GhostVisible);
+            Assert.IsTrue(StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                first.ghostRoot, out var previewVisible, out _));
+            Assert.IsTrue(previewVisible);
             StringAssert.Contains("즉시 손 Ghost 표시 완료", first.message);
 
             var second = HandGhostPreviewService.CreateOrUpdatePlayModeGhostFromRecordForTest(
@@ -260,12 +265,16 @@ namespace VRHandPoseTool.Editor.Tests
 
                 var realTarget = CreateGameObject(runtimeTargetName + "(Clone)", anchor.transform);
                 realTarget.AddComponent<XRGrabInteractable>();
-                setup.attachment.RefreshAttachment();
+                setup.attachment.GetType().GetMethod("RefreshAttachment")?.Invoke(
+                    setup.attachment, null);
+                var spawnedGhost = setup.attachment.GetType()
+                    .GetField("m_Ghost", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    ?.GetValue(setup.attachment) as GameObject;
 
-                Assert.IsNotNull(setup.attachment.SpawnedGhost);
+                Assert.IsNotNull(spawnedGhost);
                 Assert.AreSame(
                     realTarget.transform,
-                    setup.attachment.SpawnedGhost.transform.parent.parent);
+                    spawnedGhost.transform.parent.parent);
             }
             finally
             {

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -127,10 +128,10 @@ namespace VRHandPoseTool.Editor
 
             ghostRoot = ghostRootObject.transform;
 
-            var marker = ghostRootObject.GetComponent<HandGhostPreviewMarker>();
-            if (marker == null
-                || marker.TargetGrabObjectInstanceId != targetObject.GetInstanceID()
-                || !string.Equals(marker.HandSide, sideLabel, StringComparison.Ordinal))
+            var marker = StandaloneGhostSupportUtility.GetMarkersInChildren(ghostRootObject).FirstOrDefault();
+            if (!StandaloneGhostSupportUtility.TryReadMarker(marker, out var markerTargetId, out var markerSide)
+                || markerTargetId != targetObject.GetInstanceID()
+                || !string.Equals(markerSide, sideLabel, StringComparison.Ordinal))
             {
                 errorMessage =
                     "HandGhostPreviewMarker가 현재 Target/HandSide와 일치하는 Ghost만 사용할 수 있습니다.";
@@ -170,7 +171,7 @@ namespace VRHandPoseTool.Editor
                 if (t == null || t.name != wristName || !t.gameObject.scene.IsValid())
                     continue;
 
-                if (t.GetComponentInParent<HandGhostPreviewMarker>() != null)
+                if (GhostMarkerUtility.HasMarkerInParent(t))
                     continue;
 
                 controllerWrist = t;
@@ -321,13 +322,14 @@ namespace VRHandPoseTool.Editor
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var targetId = targetGrabObject.GetInstanceID();
 
-            foreach (var marker in ghostsRoot.GetComponentsInChildren<HandGhostPreviewMarker>(true))
+            foreach (var marker in StandaloneGhostSupportUtility.GetMarkersInChildren(ghostsRoot))
             {
                 if (marker == null)
                     continue;
 
-                if (marker.TargetGrabObjectInstanceId == targetId
-                    && string.Equals(marker.HandSide, sideLabel, StringComparison.Ordinal))
+                if (StandaloneGhostSupportUtility.TryReadMarker(marker, out var markerTargetId, out var markerSide)
+                    && markerTargetId == targetId
+                    && string.Equals(markerSide, sideLabel, StringComparison.Ordinal))
                 {
                     return marker.gameObject;
                 }

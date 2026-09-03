@@ -47,6 +47,8 @@ namespace VRHandPoseTool.Editor
                 return CaptureFailed("Play 종료 후 Ghost를 둘 Scene Anchor가 지정되지 않았습니다.");
             if (!source.scene.IsValid() || source.scene != persistentAnchor.scene)
                 return CaptureFailed("실제 물체와 Ghost 저장 Anchor가 같은 Scene에 있지 않습니다.");
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+                return CaptureFailed(supportMessage);
 
             var sourceRenderers = source.GetComponentsInChildren<Renderer>(true);
             if (sourceRenderers.Length == 0)
@@ -77,10 +79,8 @@ namespace VRHandPoseTool.Editor
                 foreach (var renderer in renderers)
                     ObjectGhostMaterialUtility.Apply(renderer, material);
 
-                var displaySettings = preparedGhost.GetComponent<GhostDisplaySettings>();
-                if (displaySettings == null)
-                    displaySettings = preparedGhost.AddComponent<GhostDisplaySettings>();
-                displaySettings.Configure(true, appearance.rimColor);
+                StandaloneGhostSupportUtility.EnsureDisplaySettings(
+                    preparedGhost, true, appearance.rimColor, false);
 
                 // 배치 정보는 Pending 데이터에 별도로 보관합니다. Prefab Root는 identity로 저장해
                 // 다른 부모 Scale 아래에서도 캡처 당시 world scale을 정확히 복원할 수 있게 합니다.
@@ -131,6 +131,8 @@ namespace VRHandPoseTool.Editor
                 return RestoreFailed("Object Ghost 저장 Anchor가 열린 Scene에 없습니다.");
             if (string.IsNullOrWhiteSpace(prefabPath))
                 return RestoreFailed("Object Ghost Prefab 경로가 비어 있습니다.");
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+                return RestoreFailed(supportMessage);
 
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (prefab == null)
@@ -164,18 +166,12 @@ namespace VRHandPoseTool.Editor
                 SetWorldScale(ghost.transform, worldScale);
                 ghost.SetActive(true);
 
-                var displaySettings = ghost.GetComponent<GhostDisplaySettings>();
-                if (displaySettings == null)
-                {
-                    displaySettings = Undo.AddComponent<GhostDisplaySettings>(ghost);
-                    displaySettings.Configure(
-                        true,
-                        HandGhostAppearanceSettings.Default.rimColor);
-                }
-                else
-                {
-                    displaySettings.ApplyDisplaySettings();
-                }
+                var visible = true;
+                var color = HandGhostAppearanceSettings.Default.rimColor;
+                StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                    ghost, out visible, out color);
+                StandaloneGhostSupportUtility.EnsureDisplaySettings(
+                    ghost, visible, color, true);
 
                 EditorSceneManager.MarkSceneDirty(persistentAnchor.scene);
                 SceneView.RepaintAll();

@@ -36,6 +36,8 @@ namespace VRHandPoseTool.Editor
                 return Fail("Source Object를 지정하세요.");
             if (!source.scene.IsValid())
                 return Fail("Project의 Prefab Asset이 아니라 Hierarchy의 Scene Object를 지정하세요.");
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+                return Fail(supportMessage);
 
             var sourceRenderers = source.GetComponentsInChildren<Renderer>(true);
             if (sourceRenderers.Length == 0)
@@ -51,10 +53,10 @@ namespace VRHandPoseTool.Editor
             var desiredPosition = created ? source.transform.position : existing.transform.position;
             var desiredRotation = created ? source.transform.rotation : existing.transform.rotation;
             var desiredLocalScale = created ? source.transform.localScale : existing.transform.localScale;
-            var desiredVisibility = existing != null
-                && existing.TryGetComponent<GhostDisplaySettings>(out var existingSettings)
-                    ? existingSettings.GhostVisible
-                    : true;
+            var desiredVisibility = true;
+            if (existing != null)
+                StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                    existing, out desiredVisibility, out _);
 
             GameObject preparedGhost = null;
             GameObject createdContainer = null;
@@ -77,10 +79,8 @@ namespace VRHandPoseTool.Editor
                 foreach (var renderer in renderers)
                     ObjectGhostMaterialUtility.Apply(renderer, material);
 
-                var displaySettings = preparedGhost.GetComponent<GhostDisplaySettings>();
-                if (displaySettings == null)
-                    displaySettings = preparedGhost.AddComponent<GhostDisplaySettings>();
-                displaySettings.Configure(desiredVisibility, appearance.rimColor);
+                StandaloneGhostSupportUtility.EnsureDisplaySettings(
+                    preparedGhost, desiredVisibility, appearance.rimColor, false);
 
                 var container = existingContainer;
                 if (container == null)
@@ -278,7 +278,7 @@ namespace VRHandPoseTool.Editor
             return component is Renderer
                 || component is MeshFilter
                 || component is LODGroup
-                || component is GhostDisplaySettings;
+                || StandaloneGhostSupportUtility.IsStandaloneGhostComponent(component);
         }
 
         static Result Fail(string message) => new() { success = false, message = message };

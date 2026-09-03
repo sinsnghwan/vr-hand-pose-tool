@@ -336,16 +336,17 @@ namespace VRHandPoseTool
             var sideLabel = handSide.ToString();
             var wristName = GetWristBoneName(handSide);
 
-            var allMarkers = Object.FindObjectsByType<HandGhostPreviewMarker>(FindObjectsInactive.Include);
+            var allMarkers = GhostMarkerUtility.FindAll(true);
             foreach (var marker in allMarkers)
             {
                 if (marker == null)
                     continue;
 
-                if (marker.TargetGrabObjectInstanceId != targetInstanceId)
+                if (!GhostMarkerUtility.TryRead(marker, out var markerTargetId, out var markerSide)
+                    || markerTargetId != targetInstanceId)
                     continue;
 
-                if (!string.Equals(marker.HandSide, sideLabel, System.StringComparison.Ordinal))
+                if (!string.Equals(markerSide, sideLabel, System.StringComparison.Ordinal))
                     continue;
 
                 ghostWrist = FindBoneInChildren(marker.transform, wristName);
@@ -384,7 +385,7 @@ namespace VRHandPoseTool
             var handSideString = handSide.ToString(); // "Left" or "Right"
 
             // FindObjectsInactive.Include: Ghost GO가 비활성 부모 아래 있어도 탐색
-            var allMarkers = Object.FindObjectsByType<HandGhostPreviewMarker>(FindObjectsInactive.Include);
+            var allMarkers = GhostMarkerUtility.FindAll(true);
 
             var rendererList = new List<Renderer>();
             var enabledList = new List<bool>();
@@ -395,7 +396,8 @@ namespace VRHandPoseTool
                     continue;
 
                 // HandGhostPreviewMarker.HandSide 문자열로 손 방향 판정 (이름 문자열 불사용)
-                if (!string.Equals(marker.HandSide, handSideString, System.StringComparison.Ordinal))
+                if (!GhostMarkerUtility.TryRead(marker, out _, out var markerSide)
+                    || !string.Equals(markerSide, handSideString, System.StringComparison.Ordinal))
                     continue;
 
                 // Ghost 루트 및 하위 전체 Renderer 수집 (비활성 포함)
@@ -562,7 +564,7 @@ namespace VRHandPoseTool
                 if (smr == null || !smr.gameObject.activeInHierarchy)
                     continue;
 
-                if (smr.GetComponentInParent<HandGhostPreviewMarker>() != null)
+                if (GhostMarkerUtility.HasMarkerInParent(smr.transform))
                     continue;
 
                 var candidate = FindValidHandRootAbove(smr.transform, handSide, record);
@@ -581,7 +583,7 @@ namespace VRHandPoseTool
                 if (smr == null)
                     continue;
 
-                if (smr.GetComponentInParent<HandGhostPreviewMarker>() != null)
+                if (GhostMarkerUtility.HasMarkerInParent(smr.transform))
                     continue;
 
                 var candidate = FindValidHandRootAbove(smr.transform, handSide, record);
@@ -726,11 +728,12 @@ namespace VRHandPoseTool
 
             // --- Ghost ---
             var sideStr = handSide.ToString();
-            var allMarkers = Object.FindObjectsByType<HandGhostPreviewMarker>(FindObjectsInactive.Include);
+            var allMarkers = GhostMarkerUtility.FindAll(true);
             foreach (var marker in allMarkers)
             {
                 if (marker == null) continue;
-                if (!string.Equals(marker.HandSide, sideStr, System.StringComparison.Ordinal)) continue;
+                if (!GhostMarkerUtility.TryRead(marker, out _, out var markerSide)
+                    || !string.Equals(markerSide, sideStr, System.StringComparison.Ordinal)) continue;
 
                 sb.AppendLine($"Ghost marker   : {GetTransformPath(marker.transform)}");
                 sb.AppendLine($"  world pos    : {marker.transform.position.ToString("F4")}");

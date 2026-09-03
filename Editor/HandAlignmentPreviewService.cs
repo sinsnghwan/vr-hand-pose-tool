@@ -98,8 +98,7 @@ namespace VRHandPoseTool.Editor
             }
 
             // Ghost Hand 제외
-            if (controllerHandRoot.GetComponentInParent<HandGhostPreviewMarker>() != null
-                || controllerHandRoot.GetComponent<HandGhostPreviewMarker>() != null)
+            if (GhostMarkerUtility.HasMarkerInParent(controllerHandRoot))
             {
                 message = "Ghost Hand는 미리보기 대상이 될 수 없습니다.";
                 return false;

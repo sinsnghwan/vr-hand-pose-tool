@@ -168,6 +168,11 @@ namespace VRHandPoseTool.Editor
                 targetGrabObject = targetGrabObject,
                 strippedComponentTypes = new List<string>(),
             };
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+            {
+                result.message = supportMessage;
+                return result;
+            }
 
             if (playModePreview && requirePlayModeForPreview && !Application.isPlaying)
             {
@@ -365,6 +370,11 @@ namespace VRHandPoseTool.Editor
                 targetGrabObject = targetGrabObject,
                 strippedComponentTypes = new List<string>(),
             };
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+            {
+                result.message = supportMessage;
+                return result;
+            }
 
             if (Application.isPlaying)
             {
@@ -659,7 +669,7 @@ namespace VRHandPoseTool.Editor
 
             var sideLabel = HandSideUtility.GetHandSideLabelForMarker(handSide);
             var targetId = targetGrabObject.GetInstanceID();
-            var markers = ghostsRoot.GetComponentsInChildren<HandGhostPreviewMarker>(true);
+            var markers = StandaloneGhostSupportUtility.GetMarkersInChildren(ghostsRoot);
             foreach (var marker in markers)
             {
                 if (marker == null)
@@ -668,8 +678,9 @@ namespace VRHandPoseTool.Editor
                 if (marker.name.EndsWith(CapturePreviewSuffix, StringComparison.Ordinal))
                     continue;
 
-                if (marker.TargetGrabObjectInstanceId == targetId
-                    && string.Equals(marker.HandSide, sideLabel, StringComparison.Ordinal))
+                if (StandaloneGhostSupportUtility.TryReadMarker(marker, out var markerTargetId, out var markerSide)
+                    && markerTargetId == targetId
+                    && string.Equals(markerSide, sideLabel, StringComparison.Ordinal))
                 {
                     return marker.gameObject;
                 }
@@ -738,8 +749,7 @@ namespace VRHandPoseTool.Editor
             return component is Transform
                 || component is Renderer
                 || component is MeshFilter
-                || component is HandGhostPreviewMarker
-                || component is GhostDisplaySettings;
+                || StandaloneGhostSupportUtility.IsStandaloneGhostComponent(component);
         }
 
         static void AddMarker(
@@ -748,41 +758,23 @@ namespace VRHandPoseTool.Editor
             string handSideLabel,
             bool useUndo = true)
         {
-            var marker = ghostRoot.GetComponent<HandGhostPreviewMarker>();
-            if (marker == null)
-                marker = useUndo
-                    ? Undo.AddComponent<HandGhostPreviewMarker>(ghostRoot)
-                    : ghostRoot.AddComponent<HandGhostPreviewMarker>();
-
-            marker.Initialize(targetGrabObject, handSideLabel);
+            StandaloneGhostSupportUtility.EnsureMarker(
+                ghostRoot, targetGrabObject, handSideLabel, useUndo);
         }
 
-        static GhostDisplaySettings EnsureDisplaySettings(
+        static Component EnsureDisplaySettings(
             GameObject ghostRoot,
             Color defaultColor,
             bool useUndo = true,
             bool forceVisible = false)
         {
-            var settings = ghostRoot.GetComponent<GhostDisplaySettings>();
-            if (settings == null)
-            {
-                settings = useUndo
-                    ? Undo.AddComponent<GhostDisplaySettings>(ghostRoot)
-                    : ghostRoot.AddComponent<GhostDisplaySettings>();
-                settings.Configure(true, defaultColor);
-            }
-            else if (forceVisible)
-            {
-                settings.Configure(true, defaultColor);
-            }
-            else
-            {
-                settings.ApplyDisplaySettings();
-            }
-
-            if (useUndo)
-                EditorUtility.SetDirty(settings);
-            return settings;
+            var visible = true;
+            var color = defaultColor;
+            if (!forceVisible)
+                StandaloneGhostSupportUtility.TryReadDisplaySettings(
+                    ghostRoot, out visible, out color);
+            return StandaloneGhostSupportUtility.EnsureDisplaySettings(
+                ghostRoot, forceVisible || visible, forceVisible ? defaultColor : color, useUndo);
         }
 
         static void PositionGhostAtAttach(Transform ghostRoot, Transform attachTransform)

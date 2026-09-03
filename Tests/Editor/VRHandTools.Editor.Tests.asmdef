@@ -1,11 +1,11 @@
 {
-    "name": "Senghwan.VRHandPoseTool.Editor.Tests",
+    "name": "VRHandTools.Editor.Tests",
     "rootNamespace": "VRHandPoseTool.Editor.Tests",
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "Senghwan.VRHandPoseTool.Runtime",
-        "Senghwan.VRHandPoseTool.Editor",
+        "VRHandTools.Runtime",
+        "VRHandTools.Editor",
         "Unity.InputSystem",
         "Unity.XR.CoreUtils",
         "Unity.XR.Hands",

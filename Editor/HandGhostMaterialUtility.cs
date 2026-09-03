@@ -13,9 +13,9 @@ namespace VRHandPoseTool.Editor
     /// </summary>
     public static class HandGhostMaterialUtility
     {
-        public const string GhostFresnelShaderName = "VRHandPoseTool/HandGhostFresnel";
+        public const string GhostFresnelShaderName = StandaloneGhostSupportUtility.ShaderName;
         public const string GhostFresnelShaderAssetPath =
-            "Packages/com.senghwan.vr-hand-pose-tool/Shaders/HandGhostFresnel.shader";
+            StandaloneGhostSupportUtility.ShaderPath;
         public const string GhostMaterialAssetPath =
             "Assets/VRHandPoseToolOutput/Materials/HandGhostFresnel.mat";
 
@@ -129,9 +129,8 @@ namespace VRHandPoseTool.Editor
 
         internal static Shader FindGhostShader()
         {
-            // Git/UPM packages do not guarantee that an otherwise unreferenced Shader has
-            // already been loaded. Resolve the package asset first, then retain Shader.Find
-            // as a fallback for embedded packages and already-loaded projects.
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+                throw new System.InvalidOperationException(supportMessage);
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(GhostFresnelShaderAssetPath);
             if (shader == null)
                 shader = Shader.Find(GhostFresnelShaderName);
@@ -139,7 +138,7 @@ namespace VRHandPoseTool.Editor
                 throw new System.InvalidOperationException(
                     "고스트 셰이더 에셋을 불러오지 못했습니다.\n" +
                     $"예상 경로: {GhostFresnelShaderAssetPath}\n" +
-                    "VR Hand Tools 패키지가 완전하게 설치되었는지 확인하세요.");
+                    "프로젝트 로컬 Ghost 지원 파일 생성을 다시 실행하세요.");
 
             return shader;
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0] - 2026-09-03
+
+- 생성 Ghost가 프로젝트 로컬 런타임 컴포넌트와 Shader를 자동 사용하도록 변경했습니다.
+- 패키지 제거 후에도 Ghost 표시, 색상, 런타임 Target 부착이 유지됩니다.
+- 패키지 ID와 Assembly 이름에서 개인 식별자를 제거했습니다.
+
 ## 0.3.10 - 2026-09-01
 
 - Play 종료와 함께 손 원본 또는 Target Scene이 언로드된 경우 저장된 Scene Asset을 Additive로 자동 로드한 뒤 Pending 연결을 다시 적용합니다.
@@ -26,7 +32,7 @@
 - 재촬영 시 즉시 미리보기를 중복 생성하지 않고 같은 손 Ghost를 갱신합니다.
 - 이전 버전에서 Scene에 남긴 Object Ghost는 새 촬영 즉시 숨기고, 영구 연결 성공 후 제거합니다.
 - 즉시 미리보기 실패와 Play 종료 후 영구 연결 실패 원인을 촬영 창에 직접 표시합니다.
-- Package Manager에 개인 이름이 표시되지 않도록 author 메타데이터를 제거했습니다.
+- Package Manager의 불필요한 author 메타데이터를 제거했습니다.
 
 ## 0.3.6 - 2026-09-01
 
@@ -80,7 +86,7 @@
 
 ## 0.2.0 - 2026-08-04
 
-- Embedded UPM 패키지 위치: `Packages/com.senghwan.vr-hand-pose-tool`
+- Embedded UPM 패키지 위치: `Packages/com.vrhandtools.hand-pose-tool`
 - displayName을 `VR Hand Tools`로 정리 (Package ID 유지)
 - Grip Driver / Visual Offset Edit Mode 영속화 보존
 - XR Hands 공식 HandVisualizer 메시/프리팹 재배포 제외

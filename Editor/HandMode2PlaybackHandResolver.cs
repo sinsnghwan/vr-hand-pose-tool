@@ -161,7 +161,7 @@ namespace VRHandPoseTool.Editor
             var current = root;
             while (current != null)
             {
-                if (current.GetComponent<HandGhostPreviewMarker>() != null
+                if (GhostMarkerUtility.HasMarker(current.gameObject)
                     || string.Equals(
                         current.name,
                         HandGhostPreviewService.GhostsRootName,
@@ -276,7 +276,7 @@ namespace VRHandPoseTool.Editor
                     return true;
                 }
 
-                if (current.GetComponent<HandGhostPreviewMarker>() != null
+                if (GhostMarkerUtility.HasMarker(current.gameObject)
                     || string.Equals(
                         current.name,
                         HandGhostPreviewService.GhostsRootName,

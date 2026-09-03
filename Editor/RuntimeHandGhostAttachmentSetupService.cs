@@ -27,7 +27,7 @@ namespace VRHandPoseTool.Editor
         {
             public bool success;
             public string message;
-            public RuntimeHandGhostAttachment attachment;
+            public Component attachment;
             public string ghostPrefabPath;
         }
 
@@ -92,6 +92,8 @@ namespace VRHandPoseTool.Editor
                 return SetupFailed("손 Ghost를 만들 원본 손 Root가 없습니다.");
             if (record == null || !record.HasBoneData || !record.MatchesHandSide(handSide))
                 return SetupFailed("손 Ghost Record의 손 방향 또는 bone 데이터가 유효하지 않습니다.");
+            if (!StandaloneGhostSupportUtility.EnsureReady(out var supportMessage))
+                return SetupFailed(supportMessage);
 
             var stableTargetName = RuntimeHandGhostAttachment.GetStableObjectName(targetName);
             GameObject proxy = null;
@@ -121,27 +123,48 @@ namespace VRHandPoseTool.Editor
                 if (ghostPrefab == null)
                     return SetupFailed("생성한 손 Ghost Prefab을 다시 불러오지 못했습니다.");
 
-                var attachment = FindMatchingAttachment(
+                RuntimeHandGhostAttachment legacyAttachment = null;
+                foreach (var candidate in persistentAnchor.GetComponents<RuntimeHandGhostAttachment>())
+                {
+                    if (candidate != null
+                        && candidate.Matches(stableTargetName, targetRelativeNamePath, handSide))
+                    {
+                        legacyAttachment = candidate;
+                        break;
+                    }
+                }
+
+                var attachment = StandaloneGhostSupportUtility.FindMatchingAttachment(
                     persistentAnchor,
                     stableTargetName,
                     targetRelativeNamePath,
                     handSide);
                 var created = attachment == null;
                 if (created)
-                    attachment = Undo.AddComponent<RuntimeHandGhostAttachment>(persistentAnchor);
+                    attachment = StandaloneGhostSupportUtility.EnsureAttachment(persistentAnchor, true);
                 else
                     Undo.RecordObject(attachment, "Update Runtime Hand Ghost Attachment");
 
-                var ghostVisible = created || attachment.GhostVisible;
-                var ghostColor = created ? appearance.rimColor : attachment.GhostColor;
+                var attachmentData = new SerializedObject(attachment);
+                var ghostVisible = legacyAttachment != null
+                    ? legacyAttachment.GhostVisible
+                    : created || (attachmentData.FindProperty("m_GhostVisible")?.boolValue ?? true);
+                var ghostColor = legacyAttachment != null
+                    ? legacyAttachment.GhostColor
+                    : created
+                        ? appearance.rimColor
+                        : attachmentData.FindProperty("m_GhostColor")?.colorValue ?? appearance.rimColor;
 
-                attachment.Configure(
+                StandaloneGhostSupportUtility.ConfigureAttachment(
+                    attachment,
                     stableTargetName,
                     targetRelativeNamePath,
                     handSide,
                     ghostPrefab,
                     ghostVisible,
                     ghostColor);
+                if (legacyAttachment != null)
+                    Undo.DestroyObjectImmediate(legacyAttachment);
                 EditorUtility.SetDirty(attachment);
 
                 RuntimeObjectGhostPersistenceService.RemoveRestoredGhost(
@@ -213,22 +236,6 @@ namespace VRHandPoseTool.Editor
             }
 
             return RuntimeHandGhostAttachment.GetStableObjectName(value);
-        }
-
-        static RuntimeHandGhostAttachment FindMatchingAttachment(
-            GameObject anchor,
-            string targetName,
-            string[] targetRelativeNamePath,
-            HandSide handSide)
-        {
-            foreach (var attachment in anchor.GetComponents<RuntimeHandGhostAttachment>())
-            {
-                if (attachment != null
-                    && attachment.Matches(targetName, targetRelativeNamePath, handSide))
-                    return attachment;
-            }
-
-            return null;
         }
 
         static void SetWorldScale(Transform target, Vector3 desiredWorldScale)

@@ -144,7 +144,7 @@ namespace VRHandPoseTool.Editor
                 || transform.GetComponentInChildren<XRHandTrackingEvents>(true) != null)
                 return true;
 
-            if (transform.GetComponent<HandGhostPreviewMarker>() != null)
+            if (GhostMarkerUtility.HasMarker(transform.gameObject))
                 return true;
 
             if (transform.name.EndsWith(HandSideUtility.GetGhostSuffix(HandSide.Left), StringComparison.Ordinal)

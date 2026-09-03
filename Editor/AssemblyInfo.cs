@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Senghwan.VRHandPoseTool.Editor.Tests")]
+[assembly: InternalsVisibleTo("VRHandTools.Editor.Tests")]
